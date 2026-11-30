@@ -82,7 +82,7 @@ This is the parity concept with `mcp-monday-projects`' `MONDAY_WORKSPACE_ID`.
 | `pull_requests.read` | Read PR details, linked issues, merge status |
 | `pull_requests.write` | Create/update PRs, link PRs, merge ready PRs, close linked issues |
 | `actions.read` | List workflows, runs, artifacts, environments and deployments; read check runs, commit statuses and job logs |
-| `actions.write` | Re-run/cancel workflow runs, dispatch `workflow_dispatch` workflows, and create deployments |
+| `actions.write` | Re-run/cancel workflow runs, dispatch `workflow_dispatch` workflows, create deployments, and create repository Actions placeholders |
 | `repositories.write` | Create repositories for a user or organization |
 
 ---
@@ -132,6 +132,14 @@ This is the parity concept with `mcp-monday-projects`' `MONDAY_WORKSPACE_ID`.
 | `actions.write` | Actions: Read and write, Deployments: Read and write | — |
 | `contents.read` | Contents: Read | — |
 | `contents.write` | Contents: Read and write | — |
+
+Fine-grained PAT permission note: the `actions.write` configuration tools use
+resource-specific repository permissions rather than the broad Actions permission:
+
+- `ensure_repository_action_secret_placeholder` requires repository **Secrets: Read and write**.
+- `ensure_repository_action_variable` requires repository **Variables: Read and write**.
+
+`Actions: Read and write` by itself is not sufficient for those two tools.
 
 ---
 

@@ -805,6 +805,8 @@ write. Merging also requires Pull requests write and Actions/checks read.
 | `delete_release_asset` | delete | Permanently delete an asset only after verifying it belongs to the supplied release and `confirm=true`. |
 | `dispatch_workflow` | write | Trigger a `workflow_dispatch` run on `ref`, with up to 10 string `inputs`. |
 | `merge_pull_request` | write | Merge an open, non-draft PR only for its expected head SHA, clean mergeability and passing checks; repository protections remain enforced. |
+| `ensure_repository_action_secret_placeholder` | write | Create an empty repository Actions secret if the name is absent; detected existing secrets are preserved and possible concurrent overwrites are reported. |
+| `ensure_repository_action_variable` | write | Create a non-sensitive repository Actions variable only if absent; existing variables are preserved and values are not echoed. |
 
 ```bash
 make call TOOL=get_pr_checks ARGS='{"pr_number": 40}'
@@ -819,7 +821,26 @@ make call TOOL=create_release ARGS='{"tag_name": "v1.2.0", "name": "v1.2.0", "ge
 make call TOOL=create_deployment ARGS='{"ref": "main", "environment": "production", "description": "Release v1.2.0"}'
 make call TOOL=dispatch_workflow ARGS='{"workflow": "ci.yaml", "ref": "feat/example", "inputs": {"mode": "check"}}'
 make call TOOL=merge_pull_request ARGS='{"pull_number": 40, "expected_head_sha": "<40-char-head-sha>", "merge_method": "squash"}'
+make call TOOL=ensure_repository_action_secret_placeholder ARGS='{"name": "GSC_SERVICE_ACCOUNT_JSON"}'
+make call TOOL=ensure_repository_action_variable ARGS='{"name": "GSC_SITE_PROPERTY", "value": "sc-domain:factib.com"}'
 ```
+
+The configuration tools are intentionally create-only: an existing secret or
+variable detected by their exact-name pre-check is left unchanged. For a
+fine-grained PAT, `Actions: Read and write` alone is not sufficient. The
+secret placeholder tool requires repository `Secrets: Read and write`, and the
+variable tool requires repository `Variables: Read and write`; classic PATs
+use the `repo` scope as described in [CAPABILITIES.md](CAPABILITIES.md).
+
+The secret placeholder is encrypted as an empty value; the tool accepts no
+plaintext secret value and never returns secret material. GitHub exposes only
+an upsert endpoint for repository secrets, so the create-only behavior is
+best-effort rather than atomic. The tool verifies that GitHub reports creation
+(HTTP 201) and returns an explicit error if the response indicates an update
+or is ambiguous, because a concurrent writer could have created the name after
+the pre-check. Do not run concurrent writers for the same secret name; rotate
+the credential if that race is possible. Variables are not secret
+storage—never pass credentials to `ensure_repository_action_variable`.
 
 `dispatch_workflow` only triggers workflows that declare `workflow_dispatch`;
 it reports accepted dispatch metadata, not a completed run. Find the run with

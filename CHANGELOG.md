@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Rebaselined the stable MCP tool-schema digest for the repository Actions
+  configuration placeholders. Their descriptions now document exact-name
+  preservation and GitHub's non-atomic secret upsert limitation; parameter and
+  output shapes are unchanged.
+
 ## [1.8.0] - 2026-11-28
 
 ### 🚀 Features

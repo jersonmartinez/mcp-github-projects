@@ -403,9 +403,12 @@ class TestStableToolSchemas:
         # descriptive metadata only; body payloads remain pass-through strings.
         # Rebaselined again for workflow automation, release lifecycle, validation,
         # prompt, and executable bulk/import tools added in this change.
-        # Rebaselined for server_info's additive, credential-free write-policy
-        # diagnostics; no tool arguments or commit authorization behavior changed.
-        assert digest == "e68458cb09258e7010d3267edd3809c108b1855b836a8e2beea87c284e2b0743", (
+        # Rebaselined for safe repository Actions placeholders. They create an
+        # empty secret only when absent and never overwrite existing variables.
+        # Rebaselined for their review hardening: descriptions now document that
+        # exact-name matches are preserved and that GitHub's secret write is a
+        # non-atomic upsert. Parameter and output shapes are unchanged.
+        assert digest == "4a37f3be987e8b7af99fb3f7c0597ffa700797f6bea0a93ce383f4c27f8f812b", (
             f"Stable tool schema digest changed: {digest}. "
             "Update intentionally and document the protocol change."
         )
