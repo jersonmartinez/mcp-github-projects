@@ -446,7 +446,8 @@ of its own) in the `mcpServers` entry.
 | `MCP_WRITE_TOOL_ALLOWLIST` | unset | Comma-separated write/delete tools to expose; read tools are unaffected, `MCP_ACCESS_LEVEL` still applies first, unknown names fail at startup |
 | `GH_PROJECT_WRITE_BRANCH_PREFIXES` | `chatbot/` | Branch prefixes `create_branch` / `commit_files` may write to; the default branch is always refused |
 | `GH_PROJECT_WRITE_PATH_PREFIXES` | unset (any) | Path prefixes `commit_files` may touch; paths under `.github/` are denied unless separately allowlisted |
-| `GH_PROJECT_ALLOWED_GITHUB_WORKFLOW_PATHS` | unset (deny all) | Exact `.github/workflows/*.yml` or `.yaml` paths `commit_files` may touch; every other `.github/` path stays denied |
+| `GH_PROJECT_ALLOWED_GITHUB_WORKFLOW_PATHS` | unset (deny all) | Exact `.github/workflows/*.yml` or `.yaml` paths `commit_files` may touch; non-workflow `.github/` paths require the separate config allowlist |
+| `GH_PROJECT_ALLOWED_GITHUB_CONFIG_PATHS` | unset (deny all) | Exact non-workflow `.github/` paths `commit_files` may touch; `.github/workflows/` stays governed by its separate allowlist |
 
 Call the read-only `server_info` tool to inspect the effective branch and path
 fences before a governed commit. If a workflow file is rejected, add only its
@@ -454,6 +455,9 @@ exact repository-relative path to `GH_PROJECT_ALLOWED_GITHUB_WORKFLOW_PATHS`
 in the MCP server's deployment configuration; if path prefixes are also
 configured, they must permit that path too. Restart/recreate the MCP server
 after changing environment configuration. `server_info` reports policy but
+For non-workflow repository settings such as `.github/dependabot.yaml`, use
+`GH_PROJECT_ALLOWED_GITHUB_CONFIG_PATHS` with exact file paths. It defaults to
+empty and never grants access to `.github/workflows/`.
 cannot change it or bypass `commit_files` validation.
 
 The repository's documentation is readable with `list_repository_directory`,
@@ -485,9 +489,15 @@ GH_PROJECT_WRITE_PATH_PREFIXES=docs/,.github/workflows/
 GH_PROJECT_ALLOWED_GITHUB_WORKFLOW_PATHS=.github/workflows/example-deploy.yml,.github/workflows/example-release.yml
 ```
 
-Keep this permission limited to trusted operators: workflow changes can alter
-CI and deployment behavior. Commits still require an allowed non-default
-branch and a pull request.
+To allow a non-workflow repository setting, add only its exact path:
+
+```env
+GH_PROJECT_ALLOWED_GITHUB_CONFIG_PATHS=.github/dependabot.yaml
+```
+
+Keep these permissions limited to trusted operators: workflow and repository
+configuration changes can affect CI and deployment behavior. Commits still
+require an allowed non-default branch and a pull request.
 
 ### MCP Client Integration
 

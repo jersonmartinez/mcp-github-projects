@@ -105,13 +105,17 @@ async def server_info(params: ServerInfoInput) -> dict:
             "allowed_github_workflow_paths": list(settings.github_workflow_paths()),
             "allowed_github_workflow_paths_variable": (
                 "GH_PROJECT_ALLOWED_GITHUB_WORKFLOW_PATHS"
+            "allowed_github_config_paths": list(settings.github_config_paths()),
+            "allowed_github_config_paths_variable": (
+                "GH_PROJECT_ALLOWED_GITHUB_CONFIG_PATHS"
+            ),
             ),
             "default_branch_protected": True,
             "github_workflows_default_denied": True,
             "meaning": (
                 "Governed commits must use an allowed branch and path. Files "
-                "under .github/ remain denied unless an exact workflow path "
-                "is explicitly allowlisted."
+                "under .github/ remain denied unless an exact workflow or "
+                "non-workflow config path is explicitly allowlisted."
             ),
         }
 
