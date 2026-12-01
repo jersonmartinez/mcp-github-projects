@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.1] - 2026-12-01
+
+### 🐛 Bug Fixes
+
+- **Repair GitHub config path allowlist syntax** by @jersonmartinez in [#193](https://github.com/jersonmartinez/mcp-github-projects/pull/193).
+
+### 📦 Release data
+
+- **Version:** `v1.10.1` (`patch` bump from `v1.10.0` — corrected behavior).
+- **Compatibility:** ✅ backwards-compatible fix or maintenance release.
+- **Source:** pull request [#193](https://github.com/jersonmartinez/mcp-github-projects/pull/193); merge commit `2a8bf9091701`.
+- **Compare:** [`v1.10.0...v1.10.1`](https://github.com/jersonmartinez/mcp-github-projects/compare/v1.10.0...v1.10.1).
+- **Container image:** `ghcr.io/jersonmartinez/mcp-github-projects:1.10.1` (also `ghcr.io/jersonmartinez/mcp-github-projects:1.10` and `ghcr.io/jersonmartinez/mcp-github-projects:latest`).
+- **Upgrade:** `docker pull ghcr.io/jersonmartinez/mcp-github-projects:1.10.1`.
+
 ## [1.10.0] - 2026-12-01
 
 ### 🚀 Features
