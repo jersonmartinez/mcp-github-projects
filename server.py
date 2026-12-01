@@ -122,6 +122,7 @@ from tools.meta.program_scale import (
     list_open_prs_by_base,
 )
 from tools.ci.actions import CI_TOOLS
+from tools.ci.actions_configuration import ACTIONS_CONFIGURATION_TOOLS
 from tools.quality import QUALITY_TOOLS
 from tools.projects.board_structure import BOARD_STRUCTURE_TOOLS
 from tools.deletes import (
@@ -326,6 +327,7 @@ _ALL_TOOLS: list = [
 
 # GitHub Actions workflows / runs / checks (issue #32).
 _ALL_TOOLS.extend(CI_TOOLS)
+_ALL_TOOLS.extend(ACTIONS_CONFIGURATION_TOOLS)
 
 # Board structure: single-select options and views (issue #26).
 _ALL_TOOLS.extend(BOARD_STRUCTURE_TOOLS)

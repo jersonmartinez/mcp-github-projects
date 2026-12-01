@@ -210,6 +210,8 @@ TOOL_CAPABILITIES: dict[str, FrozenSet[Capability]] = {
     "create_deployment_status": frozenset({AW}),
     "dispatch_workflow": frozenset({AW}),
     "merge_pull_request": frozenset({PRW, PRR, AR}),
+    "ensure_repository_action_secret_placeholder": frozenset({AW}),
+    "ensure_repository_action_variable": frozenset({AW}),
 
     # --- Response quality and automation diagnostics ---
     "repository_health_summary": frozenset({IR}),

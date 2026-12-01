@@ -83,8 +83,13 @@ class GitHubRESTClient:
         json_body: dict[str, Any] | None = None,
         content: bytes | None = None,
         extra_headers: dict[str, str] | None = None,
+        include_status: bool = False,
     ) -> Any:
-        """Execute one REST request and return decoded JSON or text."""
+        """Execute one REST request and return decoded JSON or text.
+
+        When ``include_status`` is true, return a mapping with the HTTP status
+        code and decoded body instead of only the body.
+        """
         token = self._token
         if token is None:
             if self._context is None:
@@ -150,11 +155,16 @@ class GitHubRESTClient:
                 retry_after=retry_after,
             )
         if not response.content:
-            return None
-        content_type = response.headers.get("content-type", "")
-        if "json" in content_type:
-            return response.json()
-        return response.text
+            payload = None
+        else:
+            content_type = response.headers.get("content-type", "")
+            if "json" in content_type:
+                payload = response.json()
+            else:
+                payload = response.text
+        if include_status:
+            return {"status_code": response.status_code, "body": payload}
+        return payload
 
 
 __all__ = ["GitHubRESTClient", "RESTError"]
