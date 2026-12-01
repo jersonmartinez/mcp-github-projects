@@ -318,7 +318,8 @@ class GitHubProjectSettings(BaseSettings):
         description=(
             "Comma-separated path prefixes commit_files may touch "
             "(GH_PROJECT_WRITE_PATH_PREFIXES); empty allows any path except "
-            ".github/, unless an exact workflow path is separately allowlisted."
+            ".github/, unless an exact workflow or config path is separately "
+            "allowlisted."
         ),
     )
     allowed_github_workflow_paths: str = Field(
@@ -328,6 +329,14 @@ class GitHubProjectSettings(BaseSettings):
             "Comma-separated exact .github/workflows/ paths commit_files may "
             "touch (GH_PROJECT_ALLOWED_GITHUB_WORKFLOW_PATHS); empty denies all."
         ),
+    allowed_github_config_paths: str = Field(
+        default="",
+        max_length=4_000,
+        description=(
+            "Comma-separated exact non-workflow .github paths commit_files may "
+            "touch (GH_PROJECT_ALLOWED_GITHUB_CONFIG_PATHS); empty denies all."
+        ),
+    )
     )
 
     # scope_lock reads GH_PROJECT_SCOPE_LOCK (prefixed) — parity concept with
@@ -631,6 +640,20 @@ class GitHubProjectSettings(BaseSettings):
             ):
                 paths.append(path)
         return tuple(dict.fromkeys(paths))
+    def github_config_paths(self) -> tuple[str, ...]:
+        """Return safe exact non-workflow .github paths allowed for commits."""
+        paths: list[str] = []
+        for raw_path in self.allowed_github_config_paths.split(","):
+            path = raw_path.strip().lstrip("/")
+            parts = path.split("/")
+            if (
+                path.startswith(".github/")
+                and not path.startswith(".github/workflows/")
+                and all(part not in ("", ".", "..") for part in parts)
+            ):
+                paths.append(path)
+        return tuple(dict.fromkeys(paths))
+
 
 
 @lru_cache

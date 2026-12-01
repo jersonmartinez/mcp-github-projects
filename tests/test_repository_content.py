@@ -220,7 +220,15 @@ async def test_create_branch_from_default_branch_head() -> None:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("path", [".github/workflows/ci.yml", "src/app.js", "../docs/x.md"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".github/workflows/ci.yml",
+        ".github/dependabot.yaml",
+        "src/app.js",
+        "../docs/x.md",
+    ],
+)
 async def test_commit_refuses_forbidden_paths(path: str) -> None:
     gql = FakeGraphQL()
     with use_service_factory(gh_client=FakeGH(REPO_META), graphql_client=gql):
@@ -255,6 +263,36 @@ async def test_commit_allows_exactly_allowlisted_workflow_file(monkeypatch: pyte
     assert result["data"]["changed"] == [".github/workflows/example-deploy.yml"]
     assert gql.calls
 
+@pytest.mark.anyio
+async def test_commit_allows_exactly_allowlisted_github_config_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GH_PROJECT_WRITE_PATH_PREFIXES", ".github/dependabot.yaml")
+    monkeypatch.setenv(
+        "GH_PROJECT_ALLOWED_GITHUB_CONFIG_PATHS",
+        ".github/dependabot.yaml,.github/workflows/not-a-config.yml,"
+        ".github/../outside.yaml",
+    )
+    get_settings.cache_clear()
+    gql = FakeGraphQL()
+    gh = FakeGH({
+        **REPO_META,
+        f"{REPO}/git/ref/heads/chatbot/x": {"object": {"sha": "b" * 40}},
+    })
+    with use_service_factory(gh_client=gh, graphql_client=gql):
+        result = await commit_files(CommitFilesInput(
+            branch="chatbot/x",
+            message="chore(dependabot): update security scan coverage",
+            files=[FileChange(
+                path=".github/dependabot.yaml",
+                content="version: 2\n",
+            )],
+        ))
+    assert result["ok"] is True
+    assert result["data"]["changed"] == [".github/dependabot.yaml"]
+    assert gql.calls
+
+
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("path", [
@@ -269,6 +307,11 @@ async def test_commit_denies_unlisted_github_paths_even_with_workflow_allowlist(
     monkeypatch.setenv(
         "GH_PROJECT_ALLOWED_GITHUB_WORKFLOW_PATHS",
         ".github/workflows/example-deploy.yml",
+    monkeypatch.setenv(
+        "GH_PROJECT_ALLOWED_GITHUB_CONFIG_PATHS",
+        ".github/dependabot.yaml,.github/workflows/unlisted.yaml,"
+        ".github/../outside.yaml",
+    )
     )
     get_settings.cache_clear()
     gql = FakeGraphQL()

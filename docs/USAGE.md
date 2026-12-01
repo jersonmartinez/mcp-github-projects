@@ -878,14 +878,16 @@ Output: { access_level, access_level_meaning, tool_exposure: { classified_total,
           exposed, hidden, hidden_delete_tools }, exposed_tools: [...],
           scope_lock: { enabled, variable, confined_to, meaning },
           write_policy: { branch_prefixes, path_prefixes,
-            allowed_github_workflow_paths, default_branch_protected,
+            allowed_github_workflow_paths, allowed_github_config_paths,
+            default_branch_protected,
             github_workflows_default_denied }, target }
 ```
 
 Use `write_policy` to diagnose a rejected `commit_files` path. Workflow files
-remain denied unless their exact repository-relative paths appear in
-`allowed_github_workflow_paths`; the server never expands this allowlist from a
-tool call.
+remain denied unless their exact paths appear in `allowed_github_workflow_paths`.
+Other `.github/` files require an exact entry in
+`allowed_github_config_paths`; neither allowlist expands from a directory or
+wildcard.
 
 ### search_tools
 

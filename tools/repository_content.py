@@ -23,7 +23,8 @@ Write tools (``contents.write``), fenced by configuration:
   It accepts either full file contents or a bounded unified diff tied to an
   expected branch-head SHA.
   Paths under ``.github/`` are refused unless an exact workflow file is named
-  by ``GH_PROJECT_ALLOWED_GITHUB_WORKFLOW_PATHS``. When
+  by ``GH_PROJECT_ALLOWED_GITHUB_WORKFLOW_PATHS`` or an exact non-workflow
+  config file is named by ``GH_PROJECT_ALLOWED_GITHUB_CONFIG_PATHS``. When
   ``GH_PROJECT_WRITE_PATH_PREFIXES`` is set, every path must also start with
   one of its prefixes. Changes reach the default branch only through a pull
   request.
@@ -425,10 +426,14 @@ def _check_branch(name: str, default_branch: str) -> str | None:
 def _check_write_path(path: str) -> str | None:
     settings = get_settings()
     if path == ".github" or any(path.startswith(prefix) for prefix in _FORBIDDEN_PREFIXES):
-        if path not in settings.github_workflow_paths():
+        if path not in (
+            *settings.github_workflow_paths(),
+            *settings.github_config_paths(),
+        ):
             return (
-                f"'{path}': .github files are denied unless this exact workflow "
-                "path is listed in GH_PROJECT_ALLOWED_GITHUB_WORKFLOW_PATHS"
+                f"'{path}': .github files are denied unless this exact path is "
+                "listed in GH_PROJECT_ALLOWED_GITHUB_WORKFLOW_PATHS or "
+                "GH_PROJECT_ALLOWED_GITHUB_CONFIG_PATHS"
             )
     prefixes = settings.path_prefixes()
     if prefixes and not any(path.startswith(prefix) for prefix in prefixes):
