@@ -329,6 +329,7 @@ class GitHubProjectSettings(BaseSettings):
             "Comma-separated exact .github/workflows/ paths commit_files may "
             "touch (GH_PROJECT_ALLOWED_GITHUB_WORKFLOW_PATHS); empty denies all."
         ),
+    )
     allowed_github_config_paths: str = Field(
         default="",
         max_length=4_000,
@@ -336,7 +337,6 @@ class GitHubProjectSettings(BaseSettings):
             "Comma-separated exact non-workflow .github paths commit_files may "
             "touch (GH_PROJECT_ALLOWED_GITHUB_CONFIG_PATHS); empty denies all."
         ),
-    )
     )
 
     # scope_lock reads GH_PROJECT_SCOPE_LOCK (prefixed) — parity concept with

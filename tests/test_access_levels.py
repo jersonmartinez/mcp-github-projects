@@ -303,10 +303,10 @@ async def test_server_info_reports_effective_repository_write_policy(monkeypatch
         ],
         "allowed_github_workflow_paths_variable": (
             "GH_PROJECT_ALLOWED_GITHUB_WORKFLOW_PATHS"
+        ),
         "allowed_github_config_paths": [".github/dependabot.yaml"],
         "allowed_github_config_paths_variable": (
             "GH_PROJECT_ALLOWED_GITHUB_CONFIG_PATHS"
-        ),
         ),
         "default_branch_protected": True,
         "github_workflows_default_denied": True,
