@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-01
+
+### 🚀 Features
+
+- **Allow exact non-workflow .github config paths** by @jersonmartinez in [#191](https://github.com/jersonmartinez/mcp-github-projects/pull/191).
+
+### 📦 Release data
+
+- **Version:** `v1.10.0` (`minor` bump from `v1.9.0` — new user-facing capability).
+- **Compatibility:** ✅ backwards-compatible feature release.
+- **Source:** pull request [#191](https://github.com/jersonmartinez/mcp-github-projects/pull/191); merge commit `cc87732a1cae`.
+- **Compare:** [`v1.9.0...v1.10.0`](https://github.com/jersonmartinez/mcp-github-projects/compare/v1.9.0...v1.10.0).
+- **Container image:** `ghcr.io/jersonmartinez/mcp-github-projects:1.10.0` (also `ghcr.io/jersonmartinez/mcp-github-projects:1.10` and `ghcr.io/jersonmartinez/mcp-github-projects:latest`).
+- **Upgrade:** `docker pull ghcr.io/jersonmartinez/mcp-github-projects:1.10.0`.
+
 ## [1.9.0] - 2026-12-01
 
 ### 🚀 Features
