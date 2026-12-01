@@ -7,12 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-01
+
+### 🚀 Features
+
+- **Add safe configuration placeholders** by @jersonmartinez in [#189](https://github.com/jersonmartinez/mcp-github-projects/pull/189).
+
 ### Changed
 
 - Rebaselined the stable MCP tool-schema digest for the repository Actions
   configuration placeholders. Their descriptions now document exact-name
   preservation and GitHub's non-atomic secret upsert limitation; parameter and
   output shapes are unchanged.
+
+### 📦 Release data
+
+- **Version:** `v1.9.0` (`minor` bump from `v1.8.0` — new user-facing capability).
+- **Compatibility:** ✅ backwards-compatible feature release.
+- **Source:** pull request [#189](https://github.com/jersonmartinez/mcp-github-projects/pull/189); merge commit `cba89f2a2e38`.
+- **Scope:** includes curated changes that were accumulated under `[Unreleased]` before automation.
+- **Compare:** [`v1.8.0...v1.9.0`](https://github.com/jersonmartinez/mcp-github-projects/compare/v1.8.0...v1.9.0).
+- **Container image:** `ghcr.io/jersonmartinez/mcp-github-projects:1.9.0` (also `ghcr.io/jersonmartinez/mcp-github-projects:1.9` and `ghcr.io/jersonmartinez/mcp-github-projects:latest`).
+- **Upgrade:** `docker pull ghcr.io/jersonmartinez/mcp-github-projects:1.9.0`.
 
 ## [1.8.0] - 2026-11-28
 
