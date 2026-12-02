@@ -6,7 +6,7 @@ import asyncio
 import os
 import sys
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pydantic import ValidationError as PydanticValidationError
@@ -39,6 +39,9 @@ def test_project_item_queries_support_conditional_body_projection() -> None:
     for query in (LIST_ITEMS_QUERY_ORG, LIST_ITEMS_QUERY_USER):
         assert "$includeBody: Boolean!" in query
         assert "body @include(if: $includeBody)" in query
+        assert "assignees(first: 10)" in query
+        assert "fieldValues(first: 50)" in query
+        assert "labels(first: 100)" in query
 
 
 def test_project_service_passes_include_body_variable() -> None:
@@ -65,6 +68,66 @@ def test_project_service_passes_include_body_variable() -> None:
 
     variables = gql.execute_with_retry.await_args.args[1]
     assert variables["includeBody"] is False
+
+
+def test_resolve_item_id_uses_targeted_project_membership_query() -> None:
+    """A repository-scoped item lookup does not scan every board card."""
+    gql = MagicMock()
+    gql.execute_with_retry = AsyncMock(return_value={
+        "data": {
+            "repository": {
+                "issue": {
+                    "projectItems": {
+                        "nodes": [
+                            {"id": "PVTI_other", "project": {"id": "PVT_other"}},
+                            {"id": "PVTI_target", "project": {"id": "PVT_target"}},
+                        ]
+                    }
+                },
+                "pullRequest": None,
+            }
+        }
+    })
+    context = MagicMock()
+    context.target.repository_full_name = "octo/repo"
+    context.target.owner_login = "octo"
+    service = ProjectService(graphql_client=gql, gh_client=MagicMock(), context=context)
+    metadata = MagicMock(project_id="PVT_target")
+
+    resolved = asyncio.run(service.resolve_item_id(metadata, 7))
+
+    assert resolved == "PVTI_target"
+    assert gql.execute_with_retry.await_count == 1
+    assert "includeArchived: false" in gql.execute_with_retry.await_args.args[0]
+    variables = gql.execute_with_retry.await_args.args[1]
+    assert variables == {"owner": "octo", "repo": "repo", "number": 7}
+
+
+def test_resolve_item_id_targeted_miss_is_conclusive() -> None:
+    """A successful empty membership answer does not scan the whole board."""
+    gql = MagicMock()
+    gql.execute_with_retry = AsyncMock(return_value={
+        "data": {
+            "repository": {
+                "issue": {
+                    "projectItems": {
+                        "pageInfo": {"hasNextPage": False},
+                        "nodes": [],
+                    }
+                },
+                "pullRequest": None,
+            }
+        }
+    })
+    context = MagicMock()
+    context.target.repository_full_name = "octo/repo"
+    context.target.owner_login = "octo"
+    service = ProjectService(graphql_client=gql, gh_client=MagicMock(), context=context)
+
+    resolved = asyncio.run(service.resolve_item_id(MagicMock(project_id="PVT_target"), 7))
+
+    assert resolved is None
+    assert gql.execute_with_retry.await_count == 1
 
 
 def test_rest_issue_projection_matches_gh_camelcase_contract() -> None:
@@ -125,6 +188,29 @@ def test_resource_cache_is_short_lived_and_credential_scoped() -> None:
     clear()
 
 
+def test_resource_cache_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stable-resource metadata cannot accumulate one entry per tenant/target forever."""
+    import clients.resource_cache as resource_cache
+    from core.config import get_settings
+
+    monkeypatch.setenv("GH_PROJECT_RESOURCE_CACHE_MAX_ENTRIES", "2")
+    get_settings.cache_clear()
+    resource_cache.clear()
+
+    async def loader() -> str:
+        return "value"
+
+    async def exercise() -> None:
+        for index in range(4):
+            key = resource_cache.cache_key("labels", f"octo/repo-{index}", "token")
+            await resource_cache.get_or_load(key, ttl_seconds=30, loader=loader)
+        assert len(resource_cache._ENTRIES) == 2
+
+    asyncio.run(exercise())
+    resource_cache.clear()
+    get_settings.cache_clear()
+
+
 def test_gh_api_fast_path_preserves_method_endpoint_and_typed_body() -> None:
     """Generic gh api commands use direct REST without losing JSON field semantics."""
     from clients.gh_cli_client import GHCLIClient
@@ -150,16 +236,117 @@ def test_gh_api_fast_path_preserves_method_endpoint_and_typed_body() -> None:
     assert result.stdout == '{"number":3,"state":"open"}'
 
 
-def test_gh_api_fast_path_falls_back_for_output_shaping_options() -> None:
-    """Options whose output semantics differ stay on the real gh subprocess."""
+def test_gh_api_fast_path_maps_get_fields_to_query_parameters() -> None:
+    """GET `-f` values match gh api semantics instead of becoming a JSON body."""
+    from clients.gh_cli_client import GHCLIClient
+
+    rest = MagicMock()
+    rest.request = AsyncMock(return_value={"total_count": 0, "items": []})
+    client = GHCLIClient(context=MagicMock())
+
+    result = asyncio.run(client._rest_api(
+        rest,
+        ["api", "-X", "GET", "search/issues", "-f", "q=repo:octo/repo is:issue", "-F", "per_page=5"],
+    ))
+
+    assert result is not None
+    rest.request.assert_awaited_once_with(
+        "GET",
+        "/search/issues",
+        params={"q": "repo:octo/repo is:issue", "per_page": 5},
+    )
+
+
+def test_gh_api_fast_path_supports_simple_scalar_jq_projection() -> None:
+    """The hot `.node_id` projection no longer pays a gh subprocess."""
+    from clients.gh_cli_client import GHCLIClient
+
+    rest = MagicMock()
+    rest.request = AsyncMock(return_value={"node_id": "I_node", "number": 7})
+    client = GHCLIClient(context=MagicMock())
+
+    result = asyncio.run(client._rest_api(
+        rest,
+        ["api", "repos/octo/repo/issues/7", "--jq", ".node_id"],
+    ))
+
+    assert result is not None
+    assert result.stdout == "I_node\n"
+
+
+def test_gh_api_fast_path_falls_back_for_unsupported_output_shaping() -> None:
+    """jq expressions outside the deterministic subset stay on the real gh subprocess."""
     from clients.gh_cli_client import GHCLIClient
 
     client = GHCLIClient(context=MagicMock())
     result = asyncio.run(client._rest_api(
         MagicMock(),
-        ["api", "repos/octo/repo/issues", "--jq", ".[].number"],
+        ["api", "repos/octo/repo/issues", "--jq", ".[].login"],
     ))
     assert result is None
+
+
+def test_issue_edit_fast_path_consolidates_scalar_writes_and_uses_incremental_labels() -> None:
+    """Mixed direct edits do not replace the issue's full label set."""
+    from clients.gh_cli_client import GHCLIClient
+
+    rest = MagicMock()
+    rest.request = AsyncMock(side_effect=[
+        {
+            "labels": [{"name": "wontfix"}],
+            "assignees": [{"login": "old"}],
+        },
+        {"number": 7},
+        {"number": 7},
+        {"number": 7},
+    ])
+    client = GHCLIClient(context=MagicMock())
+
+    result = asyncio.run(client._rest_issue_edit(
+        rest,
+        [
+            "issue", "edit", "7", "--repo", "octo/repo",
+            "--body", "new", "--add-label", "bug", "--remove-label", "wontfix",
+            "--add-assignee", "ana", "--remove-assignee", "old",
+        ],
+    ))
+
+    assert result is not None
+    assert rest.request.await_args_list[0].args[:2] == ("GET", "/repos/octo/repo/issues/7")
+    patch_call = rest.request.await_args_list[1]
+    assert patch_call.args[:2] == ("PATCH", "/repos/octo/repo/issues/7")
+    assert patch_call.kwargs["json_body"] == {
+        "body": "new",
+        "assignees": ["ana"],
+    }
+    add_call = rest.request.await_args_list[2]
+    assert add_call.args[:2] == ("POST", "/repos/octo/repo/issues/7/labels")
+    assert add_call.kwargs["json_body"] == {"labels": ["bug"]}
+    assert rest.request.await_args_list[3].args[:2] == (
+        "DELETE",
+        "/repos/octo/repo/issues/7/labels/wontfix",
+    )
+
+
+def test_issue_edit_label_only_update_does_not_read_or_replace_labels() -> None:
+    """Label-only edits use incremental REST operations without a prior issue read."""
+    from clients.gh_cli_client import GHCLIClient
+
+    rest = MagicMock()
+    rest.request = AsyncMock(return_value={"number": 7})
+    client = GHCLIClient(context=MagicMock())
+
+    result = asyncio.run(client._rest_issue_edit(
+        rest,
+        ["issue", "edit", "7", "--repo", "octo/repo", "--add-label", "bug"],
+    ))
+
+    assert result is not None
+    rest.request.assert_awaited_once_with(
+        "POST",
+        "/repos/octo/repo/issues/7/labels",
+        json_body={"labels": ["bug"]},
+    )
 
 
 def test_graphql_http_pool_is_credential_and_loop_scoped(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -180,13 +367,53 @@ def test_graphql_http_pool_is_credential_and_loop_scoped(monkeypatch: pytest.Mon
 
     async def exercise() -> None:
         first = graphql_module._shared_http_client("token-a", 10)
+        graphql_module._release_shared_http_client("token-a", 10)
         assert graphql_module._shared_http_client("token-a", 10) is first
+        graphql_module._release_shared_http_client("token-a", 10)
         second = graphql_module._shared_http_client("token-b", 10)
+        graphql_module._release_shared_http_client("token-b", 10)
         assert second is not first
 
     asyncio.run(exercise())
     assert len(created) == 2
     graphql_module._SHARED_CLIENTS.clear()
+
+
+def test_graphql_http_pool_is_bounded_by_lru_eviction(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Multi-user credential pools cannot grow without bound."""
+    import clients.graphql_client as graphql_module
+    from core.config import get_settings
+
+    created: list[object] = []
+
+    class FakeAsyncClient:
+        is_closed = False
+
+        def __init__(self, **kwargs):
+            created.append(self)
+
+    monkeypatch.setenv("GH_PROJECT_HTTP_CLIENT_POOL_MAX_ENTRIES", "2")
+    monkeypatch.setenv("GH_PROJECT_HTTP_CLIENT_IDLE_TTL_SECONDS", "600")
+    get_settings.cache_clear()
+    monkeypatch.setattr(graphql_module.httpx, "AsyncClient", FakeAsyncClient)
+    graphql_module._SHARED_CLIENTS.clear()
+
+    async def exercise() -> None:
+        first = graphql_module._shared_http_client("token-a", 10)
+        graphql_module._release_shared_http_client("token-a", 10)
+        second = graphql_module._shared_http_client("token-b", 10)
+        graphql_module._release_shared_http_client("token-b", 10)
+        third = graphql_module._shared_http_client("token-c", 10)
+        assert len(graphql_module._SHARED_CLIENTS) == 2
+        assert third in list(graphql_module._SHARED_CLIENTS.values())
+        assert second in list(graphql_module._SHARED_CLIENTS.values())
+        assert first not in list(graphql_module._SHARED_CLIENTS.values())
+        graphql_module._release_shared_http_client("token-c", 10)
+
+    asyncio.run(exercise())
+    assert len(created) == 3
+    graphql_module._SHARED_CLIENTS.clear()
+    get_settings.cache_clear()
 
 
 def test_graphql_read_retries_transient_http_failure(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -261,6 +488,26 @@ def test_gh_api_graphql_and_unknown_flags_fall_back_to_real_cli() -> None:
     )) is None
     assert asyncio.run(client._rest_label_list(
         MagicMock(), ["label", "list", "--repo", "octo/repo", "--sort", "created"]
+    )) is None
+    # gh's comments projection is a list of comment objects, while REST's
+    # issue payload only carries a count. Keep that shape on the CLI fallback.
+    assert asyncio.run(client._rest_issue_view(
+        MagicMock(), ["issue", "view", "1", "--repo", "octo/repo", "--json", "number,comments"]
+    )) is None
+    assert asyncio.run(client._rest_issue_list(
+        MagicMock(), ["issue", "list", "--repo", "octo/repo", "--json", "number,comments"]
+    )) is None
+    assert asyncio.run(client._rest_issue_list(
+        MagicMock(), ["issue", "list", "--repo", "octo/repo", "--assignee", "@me", "--json", "number"]
+    )) is None
+    assert asyncio.run(client._rest_issue_edit(
+        MagicMock(), ["issue", "edit", "1", "--repo", "octo/repo", "--add-assignee", "@me"]
+    )) is None
+    assert asyncio.run(client._rest_issue_create(
+        MagicMock(), ["issue", "create", "--repo", "octo/repo", "--title", "T", "--assignee", "@copilot"]
+    )) is None
+    assert asyncio.run(client._rest_api(
+        MagicMock(), ["api", "-X", "GET", "repos/octo/repo/actions/runs", "-f", "inputs[mode]=fast"]
     )) is None
 
 
@@ -370,3 +617,212 @@ def test_circuit_breaker_registry_is_bounded(monkeypatch: pytest.MonkeyPatch) ->
     assert len(circuit_module._BREAKERS) == 2
     assert first.name not in circuit_module._BREAKERS
     circuit_module.reset_circuit_breakers()
+
+
+def test_graphql_http_pool_does_not_evict_in_flight_clients(monkeypatch: pytest.MonkeyPatch) -> None:
+    """LRU pressure skips active clients instead of closing them mid-request."""
+    import clients.graphql_client as graphql_module
+    from core.config import get_settings
+
+    class FakeAsyncClient:
+        is_closed = False
+
+        def __init__(self, **kwargs):
+            pass
+
+    monkeypatch.setenv("GH_PROJECT_HTTP_CLIENT_POOL_MAX_ENTRIES", "2")
+    monkeypatch.setenv("GH_PROJECT_HTTP_CLIENT_IDLE_TTL_SECONDS", "600")
+    get_settings.cache_clear()
+    monkeypatch.setattr(graphql_module.httpx, "AsyncClient", FakeAsyncClient)
+    graphql_module._SHARED_CLIENTS.clear()
+
+    async def exercise() -> None:
+        active = graphql_module._shared_http_client("token-active", 10)
+        idle = graphql_module._shared_http_client("token-idle", 10)
+        graphql_module._release_shared_http_client("token-idle", 10)
+        newest = graphql_module._shared_http_client("token-new", 10)
+        graphql_module._release_shared_http_client("token-new", 10)
+        values = list(graphql_module._SHARED_CLIENTS.values())
+        assert active in values
+        assert newest in values
+        assert idle not in values
+        graphql_module._release_shared_http_client("token-active", 10)
+
+    asyncio.run(exercise())
+    graphql_module._SHARED_CLIENTS.clear()
+    get_settings.cache_clear()
+
+
+def test_graphql_http_pool_trims_excess_when_burst_releases(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A burst may exceed the cap only while every older client is in flight."""
+    import clients.graphql_client as graphql_module
+    from core.config import get_settings
+
+    class FakeAsyncClient:
+        is_closed = False
+
+        def __init__(self, **kwargs):
+            pass
+
+    monkeypatch.setenv("GH_PROJECT_HTTP_CLIENT_POOL_MAX_ENTRIES", "2")
+    monkeypatch.setenv("GH_PROJECT_HTTP_CLIENT_IDLE_TTL_SECONDS", "600")
+    get_settings.cache_clear()
+    monkeypatch.setattr(graphql_module.httpx, "AsyncClient", FakeAsyncClient)
+    graphql_module._SHARED_CLIENTS.clear()
+
+    async def exercise() -> None:
+        acquired = [
+            graphql_module._shared_http_client(f"token-{token}", 10)
+            for token in ("a", "b", "c", "d")
+        ]
+        assert len(graphql_module._SHARED_CLIENTS) == 4
+        graphql_module._release_shared_http_client("token-d", 10)
+        assert len(graphql_module._SHARED_CLIENTS) == 3
+        graphql_module._release_shared_http_client("token-c", 10)
+        assert len(graphql_module._SHARED_CLIENTS) == 2
+        assert acquired[0] in graphql_module._SHARED_CLIENTS.values()
+        assert acquired[1] in graphql_module._SHARED_CLIENTS.values()
+        graphql_module._release_shared_http_client("token-b", 10)
+        graphql_module._release_shared_http_client("token-a", 10)
+        assert len(graphql_module._SHARED_CLIENTS) == 2
+
+    asyncio.run(exercise())
+    graphql_module._SHARED_CLIENTS.clear()
+    get_settings.cache_clear()
+
+
+def test_list_project_items_serializes_sparse_items_without_unrequested_body() -> None:
+    """Board listings omit absent optional values and unrequested bodies."""
+    from models.items import ProjectItem
+    from tools.discovery import list_items as module
+
+    item = ProjectItem(
+        node_id="PVTI_1",
+        content_type="Issue",
+        title="Sparse",
+        body="large body",
+        issue_number=7,
+        issue_url="https://github.com/TestOrg/TestRepo/issues/7",
+    )
+    project = MagicMock()
+    project.list_items = AsyncMock(return_value=[item])
+    discovery = MagicMock()
+    discovery.get_cached_or_discover = AsyncMock(return_value=MagicMock())
+    factory = MagicMock()
+    factory.graphql = AsyncMock(return_value=object())
+    factory.gh = MagicMock(return_value=object())
+    factory.discovery_service = AsyncMock(return_value=discovery)
+    factory.project_service = AsyncMock(return_value=project)
+
+    with patch.object(module, "get_service_factory", return_value=factory):
+        result = asyncio.run(module.list_project_items(module.ListProjectItemsInput()))
+
+    assert result["ok"] is True, result
+    serialized = result["data"]["items"][0]
+    assert serialized["node_id"] == "PVTI_1"
+    assert "body" not in serialized
+    assert "status" not in serialized
+    assert "priority" not in serialized
+
+
+def test_issue_view_fast_path_projects_requested_fields() -> None:
+    """Direct issue reads preserve the gh JSON projection for supported fields."""
+    from clients.gh_cli_client import GHCLIClient
+
+    rest = MagicMock()
+    rest.request = AsyncMock(return_value={
+        "number": 7,
+        "title": "Example",
+        "body": "body",
+        "state": "open",
+        "labels": [{"name": "bug", "color": "ff0000"}],
+        "assignees": [{"login": "octocat"}],
+        "milestone": {"title": "v1"},
+    })
+    client = GHCLIClient(context=MagicMock())
+
+    result = asyncio.run(client._rest_issue_view(
+        rest,
+        ["issue", "view", "7", "--repo", "octo/repo", "--json", "number,title,state,labels,assignees,milestone"],
+    ))
+
+    assert result is not None
+    rest.request.assert_awaited_once_with("GET", "/repos/octo/repo/issues/7")
+    import json
+    projected = json.loads(result.stdout)
+    assert projected["state"] == "OPEN"
+    assert projected["labels"][0]["name"] == "bug"
+    assert projected["assignees"][0]["login"] == "octocat"
+    assert projected["milestone"]["title"] == "v1"
+
+
+def test_issue_create_fast_path_posts_one_issue_and_returns_url() -> None:
+    """Direct issue creation preserves the gh stdout contract."""
+    from clients.gh_cli_client import GHCLIClient
+
+    rest = MagicMock()
+    rest.request = AsyncMock(return_value={
+        "number": 7,
+        "html_url": "https://github.com/octo/repo/issues/7",
+    })
+    client = GHCLIClient(context=MagicMock())
+
+    result = asyncio.run(client._rest_issue_create(
+        rest,
+        [
+            "issue", "create", "--repo", "octo/repo", "--title", "T", "--body", "B",
+            "--label", "bug", "--label", "urgent", "--assignee", "ana",
+        ],
+    ))
+
+    assert result is not None
+    assert rest.request.await_count == 2
+    assert rest.request.await_args_list[0].args[:2] == ("POST", "/repos/octo/repo/issues")
+    assert rest.request.await_args_list[0].kwargs["json_body"] == {
+        "title": "T",
+        "body": "B",
+        "labels": ["bug", "urgent"],
+    }
+    assert rest.request.await_args_list[1].args[:2] == ("PATCH", "/repos/octo/repo/issues/7")
+    assert rest.request.await_args_list[1].kwargs["json_body"] == {"assignees": ["ana"]}
+    assert result.stdout == "https://github.com/octo/repo/issues/7\n"
+
+
+def test_issue_create_assignee_failure_happens_after_create() -> None:
+    """Assignee replacement preserves gh's create-then-assign failure ordering."""
+    from clients.gh_cli_client import GHCLIClient, RESTError
+
+    rest = MagicMock()
+    rest.request = AsyncMock(side_effect=[
+        {"number": 7, "html_url": "https://github.com/octo/repo/issues/7"},
+        RESTError("denied", status_code=403),
+    ])
+    client = GHCLIClient(context=MagicMock())
+
+    with pytest.raises(RESTError, match="denied"):
+        asyncio.run(client._rest_issue_create(
+            rest,
+            ["issue", "create", "--repo", "octo/repo", "--title", "T", "--assignee", "ana"],
+        ))
+
+    assert rest.request.await_count == 2
+    assert rest.request.await_args_list[1].args[:2] == ("PATCH", "/repos/octo/repo/issues/7")
+
+
+def test_label_create_force_updates_existing_label() -> None:
+    """Forced label creation uses create-then-update REST semantics."""
+    from clients.gh_cli_client import GHCLIClient, RESTError
+
+    rest = MagicMock()
+    rest.request = AsyncMock(side_effect=[RESTError("exists", status_code=422), {"name": "bug"}])
+    client = GHCLIClient(context=MagicMock())
+
+    result = asyncio.run(client._rest_label_create(
+        rest,
+        ["label", "create", "bug", "--repo", "octo/repo", "--color", "#ff0000", "--force"],
+    ))
+
+    assert result is not None
+    assert rest.request.await_args_list[0].kwargs["json_body"] == {"name": "bug", "color": "ff0000"}
+    assert rest.request.await_args_list[1].args[:2] == ("PATCH", "/repos/octo/repo/labels/bug")
+    assert rest.request.await_args_list[1].kwargs["json_body"] == {"color": "ff0000"}

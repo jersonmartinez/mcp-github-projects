@@ -64,8 +64,13 @@ def _wrapped_model(fn: Callable[..., Any]) -> type[BaseModel] | None:
     return None
 
 
-def _flat_schema(original: dict[str, Any], wrapped: bool) -> dict[str, Any]:
-    """Advertised schema: the tool's own fields, flat, plus legacy ``params``."""
+def _flat_schema(
+    original: dict[str, Any],
+    wrapped: bool,
+    *,
+    advertise_legacy_params: bool = True,
+) -> dict[str, Any]:
+    """Advertised schema: the tool's own fields, flat, plus optional legacy ``params``."""
     schema = copy.deepcopy(original)
     if wrapped:
         inner = schema.get("properties", {}).get(WRAPPER_KEY, {})
@@ -93,7 +98,13 @@ def _flat_schema(original: dict[str, Any], wrapped: bool) -> dict[str, Any]:
                 schema[key] = inner[key]
     schema.setdefault("type", "object")
     schema.setdefault("properties", {})
-    schema["properties"][WRAPPER_KEY] = dict(_LEGACY_WRAPPER_SCHEMA)
+    if advertise_legacy_params:
+        schema["properties"][WRAPPER_KEY] = dict(_LEGACY_WRAPPER_SCHEMA)
+    elif schema.get("additionalProperties") is False:
+        # Hidden compatibility still needs the transport validator to admit
+        # the legacy key. The normalized callable validates against the real
+        # function signature afterwards, so unknown flat fields are rejected.
+        schema.pop("additionalProperties", None)
     return schema
 
 
@@ -123,7 +134,13 @@ def accept_flat_or_wrapped(
     """
     model = _wrapped_model(fn)
     wrapped = model is not None
-    schema = _flat_schema(original_schema, wrapped)
+    from core.config import get_settings
+
+    schema = _flat_schema(
+        original_schema,
+        wrapped,
+        advertise_legacy_params=get_settings().advertise_legacy_params,
+    )
     field_names = [n for n in schema["properties"] if n != WRAPPER_KEY]
     adapter = get_cached_typeadapter(without_injected_parameters(fn))
 

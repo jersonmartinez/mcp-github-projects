@@ -15,6 +15,8 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar
 
+from core.config import get_settings
+
 T = TypeVar("T")
 
 _ENTRIES: dict[tuple[str, str, str], tuple[float, Any]] = {}
@@ -31,6 +33,30 @@ def cache_key(kind: str, target: str, token: str, discriminator: str = "") -> tu
     """Build a process-local key that cannot leak credentials or targets."""
     identity = hashlib.sha256(f"{target}\0{discriminator}".encode("utf-8")).hexdigest()
     return (kind, credential_fingerprint(token), identity)
+
+
+def _evict_lru_if_needed() -> None:
+    """Bound cache memory by evicting the oldest entries."""
+    max_entries = get_settings().resource_cache_max_entries
+    while len(_ENTRIES) >= max_entries and _ENTRIES:
+        oldest = min(_ENTRIES, key=lambda key: _ENTRIES[key][0])
+        _ENTRIES.pop(oldest, None)
+        lock = _LOCKS.get(oldest)
+        if lock is not None and not lock.locked():
+            _LOCKS.pop(oldest, None)
+
+
+def _evict_unlocked_locks() -> None:
+    """Keep the lock table bounded; in-flight locks remain live transiently."""
+    max_entries = get_settings().resource_cache_max_entries
+    while len(_LOCKS) > max_entries:
+        candidate = next(
+            (key for key, lock in _LOCKS.items() if not lock.locked()),
+            None,
+        )
+        if candidate is None:
+            break
+        _LOCKS.pop(candidate, None)
 
 
 async def get_or_load(
@@ -52,13 +78,18 @@ async def get_or_load(
 
     async with _GUARD:
         lock = _LOCKS.setdefault(key, asyncio.Lock())
+        _evict_unlocked_locks()
+        if _LOCKS.get(key) is not lock:
+            _LOCKS[key] = lock
     async with lock:
         now = time.monotonic()
         entry = _ENTRIES.get(key)
         if entry is not None and now - entry[0] < ttl_seconds:
             return entry[1], True
         value = await loader()
-        _ENTRIES[key] = (time.monotonic(), value)
+        async with _GUARD:
+            _evict_lru_if_needed()
+            _ENTRIES[key] = (time.monotonic(), value)
         return value, False
 
 
@@ -74,6 +105,9 @@ def invalidate(kind: str | None = None, target: str | None = None) -> None:
     for key in list(_ENTRIES):
         if kind is None or key[0] == kind:
             _ENTRIES.pop(key, None)
+    for key, lock in list(_LOCKS.items()):
+        if (kind is None or key[0] == kind) and not lock.locked():
+            _LOCKS.pop(key, None)
 
 
 def clear() -> None:

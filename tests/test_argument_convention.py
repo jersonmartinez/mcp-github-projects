@@ -186,3 +186,20 @@ def test_server_info_answers_flat_and_wrapped() -> None:
         result = asyncio.run(_call(server_module.mcp, "server_info", args))
         assert not result.is_error, (args, result)
         assert result.structured_content["data"]["access_level"] == "full"
+
+
+def test_legacy_wrapper_can_be_hidden_without_losing_runtime_compatibility(monkeypatch) -> None:
+    """Schema context can omit deprecated params while calls still unwrap it."""
+    monkeypatch.setenv("MCP_ADVERTISE_LEGACY_PARAMS", "false")
+    get_settings.cache_clear()
+    try:
+        norm, schema = _normalize(create, "create")
+        assert "params" not in schema["properties"]
+        assert schema.get("additionalProperties") is not False
+        result = asyncio.run(norm(params={"title": "legacy"}))
+        assert result == {"title": "legacy", "priority": "Normal"}
+        wire_result = asyncio.run(_call(_server(create), "create", {"params": {"title": "legacy"}}))
+        assert not wire_result.is_error, wire_result
+        assert wire_result.data == {"title": "legacy", "priority": "Normal"}
+    finally:
+        get_settings.cache_clear()

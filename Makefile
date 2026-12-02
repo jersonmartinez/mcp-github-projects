@@ -59,9 +59,12 @@ lock: ## Regenerate hash-pinned runtime/dev dependency locks
 verify: _check_env ## Validate auth, scopes, and target configuration
 	@$(DOCKER_RUN) python3 scripts/verify_setup.py
 
-.PHONY: test
-test: _check_env ## Run unit tests inside Docker
+.PHONY: test-image
+test-image: ## Build the Docker image with test tooling
 	@docker build --build-arg INSTALL_TEST_DEPS=true -t $(TEST_IMAGE) .
+
+.PHONY: test
+test: _check_env test-image ## Run unit tests inside Docker
 	@docker run --rm $(TEST_IMAGE) \
 		python3 -m pytest tests/ -v --tb=short
 
@@ -74,23 +77,20 @@ syntax: ## Check Python syntax (ast.parse all .py files)
 	@$(DOCKER_RUN) python3 scripts/check_syntax.py
 
 .PHONY: lint
-lint: ## Run Ruff correctness lint in the test image
-	@docker build --build-arg INSTALL_TEST_DEPS=true -t $(TEST_IMAGE) .
+lint: test-image ## Run Ruff correctness lint in the test image
 	@docker run --rm $(TEST_IMAGE) ruff check --no-cache .
 
 .PHONY: typecheck
-typecheck: ## Run mypy on the hardened core/client boundary
-	@docker build --build-arg INSTALL_TEST_DEPS=true -t $(TEST_IMAGE) .
-	@docker run --rm $(TEST_IMAGE) mypy --no-incremental --cache-dir=/dev/null \
+typecheck: test-image ## Run mypy on the hardened core/client boundary
+	@docker run --rm $(TEST_IMAGE) mypy --no-incremental --cache-dir=/tmp/mypy-cache \
 		clients/graphql_client.py clients/rest_client.py clients/resource_cache.py \
-		clients/gh_cli_client.py core/config.py core/http_auth.py core/observability.py \
+		clients/gh_cli_client.py clients/http_client_pool.py core/config.py core/http_auth.py core/observability.py \
 		core/context.py core/metrics.py core/circuit_breaker.py core/runtime_config.py \
 		core/audit.py services/publish_policy.py services/publish_operations.py \
 		tools/publishing.py tools/meta/runtime_config.py
 
 .PHONY: security
-security: ## Run Bandit and pip-audit in the test image
-	@docker build --build-arg INSTALL_TEST_DEPS=true -t $(TEST_IMAGE) .
+security: test-image ## Run Bandit and pip-audit in the test image
 	@docker run --rm $(TEST_IMAGE) bandit -r . -x ./tests,./docs,./profiles -ll -ii
 	@docker run --rm $(TEST_IMAGE) pip-audit --progress-spinner off
 
@@ -116,8 +116,7 @@ call: _check_env ## Call one MCP tool over stdio: make call TOOL=list_labels ARG
 
 # ── Security ─────────────────────────────────────────────────────────────────
 .PHONY: secrets
-secrets: ## Scan for leaked credentials in source tree
-	@docker build -t $(IMAGE) .
+secrets: build ## Scan for leaked credentials in source tree
 	@docker run --rm -u root -v "$(CURDIR):/app" -w /app $(IMAGE) bash scripts/scan_secrets.sh
 
 .PHONY: preflight

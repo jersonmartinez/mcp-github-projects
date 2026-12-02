@@ -178,8 +178,16 @@ async def list_project_items(
             prefix = f"https://github.com/{repository}/".lower()
             items = [item for item in items if (item.issue_url or "").lower().startswith(prefix)]
 
-        # 4. Build response.
-        items_data = [item.model_dump(mode="json") for item in items]
+        # 4. Build response. Sparse board cards omit absent optional values;
+        # body is omitted entirely unless the caller explicitly requested it.
+        items_data = [
+            item.model_dump(
+                mode="json",
+                exclude_none=True,
+                exclude=set() if params.include_body else {"body"},
+            )
+            for item in items
+        ]
 
         if not items_data:
             return ToolSuccess(
