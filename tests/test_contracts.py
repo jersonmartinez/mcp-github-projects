@@ -413,7 +413,9 @@ class TestStableToolSchemas:
         # patch-preview/commit, and recovery tools without changing existing
         # tool parameter shapes; some descriptions document the stronger
         # publish-policy behavior.
-        assert digest == "0744eb9231af275847e4bdb6701f977ac4d409c4f11d8d84a752701ea4b1a93d", (
+        # Rebaselined for optional global branch fences and consistent,
+        # repository-driven branch validation across write tools.
+        assert digest == "44505abd3b194addb37e035fa60ef0b3a21fbb47efa8e1844f8c824942d88807", (
             f"Stable tool schema digest changed: {digest}. "
             "Update intentionally and document the protocol change."
         )

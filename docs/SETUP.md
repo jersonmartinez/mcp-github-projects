@@ -450,7 +450,7 @@ of its own) in the `mcpServers` entry.
 |---|---|---|
 | `MCP_SERVER_INSTRUCTIONS` | built-in text | Replaces the built-in instructions (max 4000 chars) |
 | `MCP_WRITE_TOOL_ALLOWLIST` | unset | Comma-separated write/delete tools to expose; read tools are unaffected, `MCP_ACCESS_LEVEL` still applies first, unknown names fail at startup |
-| `GH_PROJECT_WRITE_BRANCH_PREFIXES` | `chatbot/` | Branch prefixes `create_branch` / `commit_files` may write to; the default branch is always refused |
+| `GH_PROJECT_WRITE_BRANCH_PREFIXES` | unset (any) | Optional additional MCP-wide branch prefix fence; repository policy and GitHub permissions still apply, and the default branch is always refused |
 | `GH_PROJECT_WRITE_PATH_PREFIXES` | unset (any) | Path prefixes `commit_files` may touch; paths under `.github/` are denied unless separately allowlisted |
 | `GH_PROJECT_ALLOWED_GITHUB_WORKFLOW_PATHS` | unset (deny all) | Exact `.github/workflows/*.yml` or `.yaml` paths `commit_files` may touch; non-workflow `.github/` paths require the separate config allowlist |
 | `GH_PROJECT_ALLOWED_GITHUB_CONFIG_PATHS` | unset (deny all) | Exact non-workflow `.github/` paths `commit_files` may touch; `.github/workflows/` stays governed by its separate allowlist |
@@ -499,7 +499,7 @@ A governance assistant that may only propose documentation changes:
 ```env
 MCP_ACCESS_LEVEL=write
 MCP_WRITE_TOOL_ALLOWLIST=create_branch,commit_files,create_pull_request
-GH_PROJECT_WRITE_BRANCH_PREFIXES=docs/architecture/adr-,chatbot/
+GH_PROJECT_WRITE_BRANCH_PREFIXES=docs/architecture/adr-
 GH_PROJECT_WRITE_PATH_PREFIXES=docs/
 ```
 

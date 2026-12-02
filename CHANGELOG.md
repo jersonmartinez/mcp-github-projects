@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Remove the `chatbot/` default branch fence. An unset MCP prefix allowlist no longer restricts branch prefixes globally; discovered repository prefixes and complete workflow naming regexes are enforced consistently across branch creation, commits, pull requests, and preflight validation.
+
 ## [1.11.1] - 2026-12-02
 
 ### ⚡ Performance

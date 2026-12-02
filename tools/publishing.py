@@ -28,9 +28,9 @@ from core.hardening import bounded_text
 from models.responses import ToolSuccess
 from services.publish_policy import (
     RepositoryPolicy,
+    branch_policy_rejection,
+    effective_branch_policy,
     fetch_raw_file as _fetch_raw_file,
-    infer_documented_branch_prefixes as _infer_documented_branch_prefixes,
-    load_agent_policy as _load_agent_policy,
 )
 from services.publish_operations import (
     PublishOperationStore,
@@ -382,12 +382,20 @@ async def validate_publish_plan(params: ValidatePublishPlanInput) -> dict:
         if branch_reason:
             blockers.append(
                 {
-                    "code": "branch_rejected_by_mcp_allowlist",
+                    "code": (
+                        "branch_rejected_by_mcp_allowlist"
+                        if settings.branch_prefixes()
+                        else "invalid_branch_name"
+                    ),
                     "message": branch_reason,
-                    "remediation": "Choose a branch below an allowed prefix or update GH_PROJECT_WRITE_BRANCH_PREFIXES and run reload_config.",
-                    "config_key": "GH_PROJECT_WRITE_BRANCH_PREFIXES",
-                    "effective_value": list(settings.branch_prefixes()),
-                    "requires_reload": True,
+                    "remediation": (
+                        "Choose a branch below an allowed prefix or update GH_PROJECT_WRITE_BRANCH_PREFIXES and run reload_config."
+                        if settings.branch_prefixes()
+                        else "Use a syntactically valid branch name."
+                    ),
+                    "config_key": "GH_PROJECT_WRITE_BRANCH_PREFIXES" if settings.branch_prefixes() else None,
+                    "effective_value": list(settings.branch_prefixes()) or params.branch,
+                    "requires_reload": bool(settings.branch_prefixes()),
                 }
             )
 
@@ -472,9 +480,9 @@ async def validate_publish_plan(params: ValidatePublishPlanInput) -> dict:
                 }
             )
 
-        policy = await _load_agent_policy(repo, base_branch)
-        policy_prefixes = policy.branch_prefixes
-        policy_source = policy.source
+        policy, policy_prefixes, policy_pattern, policy_source, inferred_conflicting = (
+            await effective_branch_policy(repo, base_branch)
+        )
         if policy.error:
             blockers.append(
                 {
@@ -483,12 +491,7 @@ async def validate_publish_plan(params: ValidatePublishPlanInput) -> dict:
                     "remediation": "Fix the repository policy YAML before publishing.",
                 }
             )
-        inferred_conflicting = False
-        if not policy.error and not policy_prefixes:
-            inferred, inferred_source, inferred_conflicting = await _infer_documented_branch_prefixes(repo, base_branch)
-            policy_prefixes = inferred
-            policy_source = inferred_source or "no repository policy found"
-        explicit_branch_policy = bool(policy.branch_prefixes)
+        explicit_branch_policy = bool(policy.branch_prefixes or policy.branch_pattern)
         if inferred_conflicting:
             blockers.append(
                 {
@@ -498,27 +501,27 @@ async def validate_publish_plan(params: ValidatePublishPlanInput) -> dict:
                     "policy_source": policy_source,
                 }
             )
-        elif policy_prefixes:
-            matches_repo = any(params.branch.startswith(prefix) for prefix in policy_prefixes)
-            if not matches_repo and explicit_branch_policy:
+        elif policy_prefixes or policy_pattern:
+            policy_refusal = branch_policy_rejection(params.branch, policy_prefixes, policy_pattern)
+            if policy_refusal and explicit_branch_policy:
                 blockers.append(
                     {
                         "code": "branch_rejected_by_repository_policy",
-                        "message": f"Branch '{params.branch}' does not match repository branch prefixes {list(policy_prefixes)}.",
+                        "message": f"{policy_refusal}.",
                         "remediation": "Rename the branch to satisfy the repository policy; do not weaken the MCP allowlist to bypass repository CI.",
                         "effective_value": params.branch,
-                        "expected_value": list(policy_prefixes),
+                        "expected_value": list(policy_prefixes) if policy_prefixes else policy_pattern,
                         "policy_source": policy_source,
                     }
                 )
-            elif not matches_repo:
+            elif policy_refusal:
                 blockers.append(
                     {
                         "code": "branch_rejected_by_repository_policy",
-                        "message": f"Branch '{params.branch}' does not match documented repository branch prefixes {list(policy_prefixes)}.",
+                        "message": f"{policy_refusal}.",
                         "remediation": "Rename the branch to satisfy the documented repository convention; do not create a branch CI or review automation is expected to reject.",
                         "effective_value": params.branch,
-                        "expected_value": list(policy_prefixes),
+                        "expected_value": list(policy_prefixes) if policy_prefixes else policy_pattern,
                         "policy_source": policy_source,
                     }
                 )
@@ -527,7 +530,7 @@ async def validate_publish_plan(params: ValidatePublishPlanInput) -> dict:
                 for prefix in settings.branch_prefixes()
                 if any(prefix.startswith(repo_prefix) or repo_prefix.startswith(prefix) for repo_prefix in policy_prefixes)
             ]
-            if not overlap:
+            if settings.branch_prefixes() and policy_prefixes and not overlap:
                 warnings.append(
                     {
                         "code": "mcp_repository_policy_mismatch",
@@ -653,6 +656,7 @@ async def validate_publish_plan(params: ValidatePublishPlanInput) -> dict:
                 "policy": {
                     "mcp_branch_prefixes": list(settings.branch_prefixes()),
                     "repository_branch_prefixes": list(policy_prefixes),
+                    "repository_branch_pattern": policy_pattern or None,
                     "repository_policy_source": policy_source,
                     "agent_policy_present": policy.present,
                     "max_files_per_commit": max_files,

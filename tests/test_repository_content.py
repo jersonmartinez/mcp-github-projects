@@ -31,6 +31,7 @@ from tools.repository_content import (
     list_repository_directory,
     search_repository_code,
     _apply_hunks,
+    _check_branch,
     _parse_unified_patch,
 )
 
@@ -232,6 +233,68 @@ async def test_create_branch_from_default_branch_head() -> None:
     assert result["ok"] is True
     post = gh.calls[-1]
     assert "ref=refs/heads/docs/architecture/adr-0006-x" in post and f"sha={'a' * 40}" in post
+
+
+@pytest.mark.anyio
+async def test_create_branch_accepts_repo_policy_branch_when_global_prefix_is_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GH_PROJECT_WRITE_BRANCH_PREFIXES", "")
+    get_settings.cache_clear()
+    policy = (
+        "branch_prefixes: [feat/, fix/]\n"
+        "branch_pattern: '^(feat|fix)/[a-z0-9][a-z0-9._-]*$'\n"
+    )
+    gh = FakeGH({
+        **REPO_META,
+        f"{REPO}/contents/.github/agent-policy.yaml": policy,
+        f"{REPO}/git/ref/heads/main": {"object": {"sha": "a" * 40}},
+        f"{REPO}/git/refs": {"object": {"sha": "a" * 40}},
+    })
+    with use_service_factory(gh_client=gh):
+        result = await create_branch(CreateBranchInput(name="feat/admin-login-logo-path"))
+    assert result["ok"] is True, result
+
+    rejected_gh = FakeGH({
+        **REPO_META,
+        f"{REPO}/contents/.github/agent-policy.yaml": policy,
+        f"{REPO}/git/ref/heads/main": {"object": {"sha": "a" * 40}},
+    })
+    with use_service_factory(gh_client=rejected_gh):
+        rejected = await create_branch(CreateBranchInput(name="fix/Admin-login-logo-path"))
+    assert rejected["ok"] is False
+    assert "repository branch pattern" in rejected["message"]
+    assert not any("--method" in call for call in rejected_gh.calls)
+
+
+def test_check_branch_allows_any_valid_prefix_when_global_fence_is_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GH_PROJECT_WRITE_BRANCH_PREFIXES", "")
+    get_settings.cache_clear()
+    assert _check_branch("feat/admin-login-logo-path", "main") is None
+    assert _check_branch("feat/invalid name", "main") is not None
+
+
+@pytest.mark.anyio
+async def test_commit_files_enforces_repository_branch_pattern(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GH_PROJECT_WRITE_BRANCH_PREFIXES", "")
+    get_settings.cache_clear()
+    gh = FakeGH({
+        **REPO_META,
+        f"{REPO}/contents/.github/agent-policy.yaml": (
+            "branch_prefixes: [feat/, fix/]\n"
+            "branch_pattern: '^(feat|fix)/[a-z0-9][a-z0-9._-]*$'\n"
+        ),
+    })
+    gql = FakeGraphQL()
+    with use_service_factory(gh_client=gh, graphql_client=gql):
+        result = await commit_files(
+            CommitFilesInput(
+                branch="fix/Admin-login-logo-path",
+                message="fix(login): update logo path",
+                files=[FileChange(path="docs/login.md", content="updated")],
+            )
+        )
+    assert result["ok"] is False
+    assert "repository branch pattern" in result["message"]
+    assert gql.calls == []
 
 
 @pytest.mark.anyio
@@ -455,7 +518,10 @@ async def test_commit_patch_refuses_forbidden_paths_before_fetching() -> None:
         ))
     assert result["ok"] is False
     assert gql.calls == []
-    assert not any("contents" in " ".join(call) for call in gh.calls)
+    assert not any(
+        "contents/.github/workflows/x.yml" in " ".join(call)
+        for call in gh.calls
+    )
 
 
 def test_patch_hunk_can_change_lines_that_look_like_file_headers() -> None:

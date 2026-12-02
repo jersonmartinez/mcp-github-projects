@@ -47,6 +47,7 @@ MAX_ATTACHMENT_BYTES = 10_000_000  # 10 MB per file (GitHub Contents API ceiling
 MAX_TOTAL_BYTES = 25_000_000       # 25 MB across all files in one call.
 _DEFAULT_PREFIX = ".attachments"
 _FILENAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
+_BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,200}$")
 _IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp")
 
 
@@ -87,7 +88,7 @@ class AttachFileToIssueInput(BaseModel):
     branch: str = Field(
         default="",
         max_length=200,
-        description="Branch to commit the files to; must start with an allowed prefix (GH_PROJECT_WRITE_BRANCH_PREFIXES). Empty uses '<first prefix>attachments'.",
+        description="Branch to commit the files to; an optional configured GH_PROJECT_WRITE_BRANCH_PREFIXES fence is enforced. Empty uses '<first prefix>attachments' when configured; otherwise pass a branch explicitly.",
     )
     comment: bool = Field(
         default=True,
@@ -109,7 +110,7 @@ class AttachFileToIssueInput(BaseModel):
 
 
 def _resolve_branch(requested: str) -> tuple[str, str | None]:
-    """Return (branch, refusal). An empty request defaults to '<prefix>attachments'."""
+    """Return (branch, refusal); automatic naming requires a configured prefix."""
     prefixes = tuple(get_settings().branch_prefixes())
     name = requested.strip()
     if not name:
@@ -119,9 +120,14 @@ def _resolve_branch(requested: str) -> tuple[str, str | None]:
                 "set a write-branch prefix or pass an explicit branch"
             )
         return f"{prefixes[0]}attachments", None
-    if ".." in name or name.endswith(("/", ".lock")) or "//" in name:
+    if (
+        not _BRANCH_RE.fullmatch(name)
+        or ".." in name
+        or name.endswith(("/", ".lock"))
+        or "//" in name
+    ):
         return name, f"'{name}' is not a valid branch name"
-    if not any(name.startswith(prefix) for prefix in prefixes):
+    if prefixes and not any(name.startswith(prefix) for prefix in prefixes):
         return name, (
             f"branch '{name}' must start with one of {list(prefixes)} "
             "(GH_PROJECT_WRITE_BRANCH_PREFIXES)"

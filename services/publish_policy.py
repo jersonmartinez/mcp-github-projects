@@ -28,6 +28,7 @@ class RepositoryPolicy:
     present: bool
     source: str
     branch_prefixes: tuple[str, ...] = ()
+    branch_pattern: str = ""
     protected_patterns: tuple[str, ...] = ()
     max_files_per_commit: int | None = None
     max_commit_bytes: int | None = None
@@ -85,6 +86,33 @@ async def load_agent_policy(repo: str, ref: str) -> RepositoryPolicy:
         for value in branch_values
         if isinstance(value, str) and value.strip()
     ) if isinstance(branch_values, list) else ()
+    branch_pattern = document.get("branch_pattern", "")
+    if not isinstance(branch_pattern, str):
+        return RepositoryPolicy(
+            present=True,
+            source=AGENT_POLICY_PATH,
+            error="branch_pattern must be a string",
+        )
+    if branch_pattern and (
+        len(branch_pattern) > 512 or not _SAFE_BRANCH_PATTERN_RE.fullmatch(branch_pattern)
+    ):
+        return RepositoryPolicy(
+            present=True,
+            source=AGENT_POLICY_PATH,
+            error=(
+                "branch_pattern must be a bounded type/slug expression such as "
+                "'^(feat|fix)/[a-z0-9][a-z0-9._-]*$'"
+            ),
+        )
+    if branch_pattern:
+        try:
+            re.compile(branch_pattern)
+        except re.error as exc:
+            return RepositoryPolicy(
+                present=True,
+                source=AGENT_POLICY_PATH,
+                error=f"invalid branch_pattern: {exc}",
+            )
     commit_value = document.get("commit")
     commit: dict[str, Any] = commit_value if isinstance(commit_value, dict) else {}
 
@@ -96,6 +124,7 @@ async def load_agent_policy(repo: str, ref: str) -> RepositoryPolicy:
         present=True,
         source=AGENT_POLICY_PATH,
         branch_prefixes=branch_prefixes,
+        branch_pattern=branch_pattern,
         protected_patterns=safe_patterns(document.get("protected_paths")),
         max_files_per_commit=_positive_int("max_files_per_commit"),
         max_commit_bytes=_positive_int("max_bytes"),
@@ -106,6 +135,10 @@ async def load_agent_policy(repo: str, ref: str) -> RepositoryPolicy:
 
 
 _BRANCH_TOKEN_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
+_SAFE_BRANCH_PATTERN_RE = re.compile(
+    r"^\^\([A-Za-z0-9_-]+(?:\|[A-Za-z0-9_-]+)+\)/"
+    r"\[a-z0-9\]\[a-z0-9._-\]\*\$$"
+)
 # Heuristic documentation parsing is intentionally limited to common branch
 # types; custom repositories can state custom prefixes explicitly in
 # `.github/agent-policy.yaml` instead of relying on inference.
@@ -156,7 +189,7 @@ def _workflow_prefixes(raw: str) -> set[str]:
     return found
 
 
-async def _workflow_validator_prefixes(repo: str, ref: str) -> tuple[tuple[str, ...], str]:
+async def _workflow_validator_prefixes(repo: str, ref: str) -> tuple[tuple[str, ...], str, str]:
     """Inspect workflow YAML for branch-name validators when available."""
     try:
         result = await get_service_factory().gh().run(
@@ -165,14 +198,14 @@ async def _workflow_validator_prefixes(repo: str, ref: str) -> tuple[tuple[str, 
     except CLIError as exc:
         text = f"{exc} {exc.stderr}".lower()
         if exc.return_code in {1, 404} and ("404" in text or "not found" in text):
-            return (), ""
+            return (), "", ""
         raise
     try:
         listing = json.loads(result.stdout) if result.stdout.strip() else []
     except json.JSONDecodeError:
-        return (), ""
+        return (), "", ""
     if not isinstance(listing, list):
-        return (), ""
+        return (), "", ""
     paths = [
         str(item.get("path"))
         for item in listing
@@ -182,6 +215,7 @@ async def _workflow_validator_prefixes(repo: str, ref: str) -> tuple[tuple[str, 
     ][:40]
     prefixes: set[str] = set()
     sources: list[str] = []
+    patterns: set[str] = set()
     for path in paths:
         raw = await fetch_raw_file(repo, path, ref)
         if raw is None:
@@ -190,7 +224,21 @@ async def _workflow_validator_prefixes(repo: str, ref: str) -> tuple[tuple[str, 
         if found:
             prefixes.update(found)
             sources.append(path)
-    return tuple(sorted(prefixes)), "+".join(sources)
+            patterns.update(_workflow_branch_patterns(raw))
+    selected_pattern = next(iter(patterns)) if len(patterns) == 1 else ""
+    return tuple(sorted(prefixes)), "+".join(sources), selected_pattern
+
+
+def _workflow_branch_patterns(raw: str) -> set[str]:
+    """Extract complete type/slug regexes from common shell workflow validators."""
+    return {
+        match.group(0)
+        for match in re.finditer(
+            r"\^\([A-Za-z0-9_-]+(?:\|[A-Za-z0-9_-]+)+\)/"
+            r"\[a-z0-9\]\[a-z0-9._-\]\*\$",
+            raw,
+        )
+    }
 
 
 async def infer_documented_branch_prefixes(repo: str, ref: str) -> tuple[tuple[str, ...], str, bool]:
@@ -212,7 +260,7 @@ async def infer_documented_branch_prefixes(repo: str, ref: str) -> tuple[tuple[s
             doc_prefixes.update(found)
             doc_sources.append(path)
 
-    workflow_prefixes, workflow_source = await _workflow_validator_prefixes(repo, ref)
+    workflow_prefixes, workflow_source, _ = await _workflow_validator_prefixes(repo, ref)
     workflow_set = set(workflow_prefixes)
     conflicting = False
     if doc_prefixes and workflow_set:
@@ -224,6 +272,49 @@ async def infer_documented_branch_prefixes(repo: str, ref: str) -> tuple[tuple[s
     return tuple(sorted(prefixes)), "+".join(source for source in sources if source), conflicting
 
 
+async def effective_branch_policy(
+    repo: str,
+    ref: str,
+) -> tuple[RepositoryPolicy, tuple[str, ...], str, str, bool]:
+    """Return repository branch prefixes and any complete workflow pattern."""
+    policy = await load_agent_policy(repo, ref)
+    if policy.error or policy.branch_prefixes or policy.branch_pattern:
+        return policy, policy.branch_prefixes, policy.branch_pattern, policy.source, False
+
+    doc_prefixes: set[str] = set()
+    doc_sources: list[str] = []
+    for path in ("AGENTS.md", "CONTRIBUTING.md"):
+        raw = await fetch_raw_file(repo, path, ref)
+        if raw is None:
+            continue
+        found = _documented_prefixes(raw)
+        if found:
+            doc_prefixes.update(found)
+            doc_sources.append(path)
+
+    workflow_prefixes, workflow_source, workflow_pattern = await _workflow_validator_prefixes(repo, ref)
+    workflow_set = set(workflow_prefixes)
+    conflicting = bool(doc_prefixes and workflow_set and not (doc_prefixes & workflow_set))
+    prefixes = (doc_prefixes & workflow_set) if doc_prefixes and workflow_set else (doc_prefixes or workflow_set)
+    sources = [*doc_sources, *([workflow_source] if workflow_source else [])]
+    return (
+        policy,
+        tuple(sorted(prefixes)),
+        workflow_pattern,
+        "+".join(source for source in sources if source) or policy.source,
+        conflicting,
+    )
+
+
+def branch_policy_rejection(name: str, prefixes: tuple[str, ...], pattern: str = "") -> str | None:
+    """Return why a repository-specific branch naming policy rejects a name."""
+    if prefixes and not any(name.startswith(prefix) for prefix in prefixes):
+        return f"branch '{name}' does not match repository branch prefixes {list(prefixes)}"
+    if pattern and re.fullmatch(pattern, name) is None:
+        return f"branch '{name}' does not match repository branch pattern '{pattern}'"
+    return None
+
+
 async def effective_branch_prefixes(repo: str, ref: str) -> tuple[RepositoryPolicy, tuple[str, ...], str, bool]:
     """Return explicit repository policy prefixes or documented fallbacks.
 
@@ -233,11 +324,8 @@ async def effective_branch_prefixes(repo: str, ref: str) -> tuple[RepositoryPoli
     source. The boolean is true when both sources exist but have no overlap;
     callers must fail closed because no branch can satisfy both rules.
     """
-    policy = await load_agent_policy(repo, ref)
-    if policy.error or policy.branch_prefixes:
-        return policy, policy.branch_prefixes, policy.source, False
-    inferred, source, conflicting = await infer_documented_branch_prefixes(repo, ref)
-    return policy, inferred, source or policy.source, conflicting
+    policy, prefixes, _, source, conflicting = await effective_branch_policy(repo, ref)
+    return policy, prefixes, source, conflicting
 
 
 __all__ = [
@@ -247,5 +335,7 @@ __all__ = [
     "infer_documented_branch_prefixes",
     "load_agent_policy",
     "effective_branch_prefixes",
+    "effective_branch_policy",
+    "branch_policy_rejection",
     "safe_patterns",
 ]
