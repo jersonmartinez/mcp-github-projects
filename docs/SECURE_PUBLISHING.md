@@ -67,6 +67,7 @@ branch_prefixes:
   - perf/
   - build/
   - revert/
+branch_pattern: '^(feat|fix|docs|chore|refactor|ci|build|perf|test)/[a-z0-9][a-z0-9._-]*$'
 protected_paths:
   - .github/workflows/**
 commit:
@@ -75,13 +76,17 @@ commit:
   require_conventional_commits: true
 ```
 
-The effective write branch must satisfy **both** the MCP allowlist
-(`GH_PROJECT_WRITE_BRANCH_PREFIXES`) and the repository policy. A mismatch is
-reported before branch or PR creation. If no explicit policy exists, the server
-inspects branch-name validators in `.github/workflows/*.yml|yaml` together with
-conventions documented in `AGENTS.md` or `CONTRIBUTING.md`. When documentation
-and CI both define prefixes, their intersection is enforced as a fail-safe:
-publishing a branch humans or automation are expected to reject is never useful.
+`GH_PROJECT_WRITE_BRANCH_PREFIXES` is an optional additional MCP-wide fence;
+it is unset by default so one repository's conventions do not constrain every
+other target. When configured, the same fence applies to `create_branch`,
+`commit_files`, `create_pull_request`, and `validate_publish_plan`. Repository
+policy remains independently enforced by all four operations. If no explicit
+policy exists, the server inspects branch-name validators in
+`.github/workflows/*.yml|yaml` together with conventions documented in
+`AGENTS.md` or `CONTRIBUTING.md`. When documentation and CI both define
+prefixes, their intersection is enforced as a fail-safe. A complete anchored
+type/slug regex found in a workflow validator is also applied, preserving
+suffix constraints such as lowercase-only branch descriptions.
 
 ## Recommended agent flow
 
@@ -240,15 +245,17 @@ workflow validators have no safe intersection):
 }
 ```
 
-An MCP/repository mismatch that still has no usable overlap is surfaced as the
-`mcp_repository_policy_mismatch` warning with `config_key`,
-`effective_value`, `expected_value`, and `requires_reload` so the operator can
-align `GH_PROJECT_WRITE_BRANCH_PREFIXES` precisely.
+If an operator configured an additional MCP prefix fence and it has no overlap
+with repository prefixes, validation surfaces `mcp_repository_policy_mismatch`
+with `config_key`, `effective_value`, `expected_value`, and `requires_reload`.
+With the default empty global fence, repository policy alone determines branch
+prefixes.
 
 ## Configuration reference
 
 | Variable | Default | Purpose |
 |---|---:|---|
+| `GH_PROJECT_WRITE_BRANCH_PREFIXES` | unset | Optional additional global branch-prefix fence; repository policy and GitHub permissions remain in force |
 | `GH_PROJECT_CONFIG_FILE` | `.env` | Source file inspected for drift/reload |
 | `GH_PROJECT_PUBLISH_MAX_FILES_PER_COMMIT` | `50` | Maximum files in one publish commit |
 | `GH_PROJECT_PUBLISH_MAX_COMMIT_BYTES` | `1000000` | Maximum UTF-8 payload bytes in one commit |

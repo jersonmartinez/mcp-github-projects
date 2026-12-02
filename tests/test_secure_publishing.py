@@ -137,7 +137,7 @@ async def test_reload_applies_hot_key_removal_as_default_fallback(tmp_path, monk
     assert any(change["field"] == "write_branch_prefixes" for change in drift["changes"])
     result = await reload_runtime_config()
     assert "write_branch_prefixes" in result["applied"]
-    assert get_settings().branch_prefixes() == ("chatbot/",)
+    assert get_settings().branch_prefixes() == ()
     assert result["drift_after"]["in_sync"] is True
 
 
@@ -209,6 +209,73 @@ async def test_validate_publish_plan_accepts_intersecting_prefixes_and_builds_co
     assert data["commit_plan"][1]["message"].endswith("(2/2)")
     assert data["branch"]["exists"] is False
     assert data["policy"]["max_files_per_commit"] == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("branch", ["feat/admin-login-logo-path", "fix/admin-login-logo-path"])
+async def test_empty_mcp_prefix_fence_uses_repository_workflow_pattern(branch: str, monkeypatch) -> None:
+    monkeypatch.setenv("GH_PROJECT_WRITE_BRANCH_PREFIXES", "")
+    get_settings.cache_clear()
+    workflow = """
+    if [[ ! "$BRANCH_NAME" =~ ^(feat|fix|docs|chore|refactor|ci|build|perf|test)/[a-z0-9][a-z0-9._-]*$ ]]; then
+      exit 1
+    fi
+    """
+    agents = """
+    Branch naming prefixes:
+    - `feat/`
+    - `fix/`
+    - `docs/`
+    - `chore/`
+    - `refactor/`
+    - `ci/`
+    - `build/`
+    - `perf/`
+    - `test/`
+    """
+    routes = _routes()
+    routes[f"{REPO}/contents/AGENTS.md"] = agents
+    routes[f"{REPO}/contents/.github/workflows"] = [
+        {"path": ".github/workflows/pipeline-pr.yaml", "type": "file"}
+    ]
+    routes[f"{REPO}/contents/.github/workflows/pipeline-pr.yaml"] = workflow
+    gh = FakeGH(routes, missing={f"{REPO}/contents/.github/agent-policy.yaml", f"{REPO}/contents/CONTRIBUTING.md"})
+
+    with use_service_factory(gh_client=gh, graphql_client=FakeGraphQL()):
+        result = await validate_publish_plan(
+            ValidatePublishPlanInput(branch=branch, paths=["src/login.ts"], base_branch="main")
+        )
+
+    data = result["data"]
+    assert data["can_publish"] is True, data["blockers"]
+    assert data["policy"]["mcp_branch_prefixes"] == []
+    assert data["policy"]["repository_branch_pattern"] == (
+        "^(feat|fix|docs|chore|refactor|ci|build|perf|test)/[a-z0-9][a-z0-9._-]*$"
+    )
+    assert not any(warning["code"] == "mcp_repository_policy_mismatch" for warning in data["warnings"])
+
+
+@pytest.mark.anyio
+async def test_repository_workflow_pattern_rejects_invalid_suffix_without_global_prefix_fence(monkeypatch) -> None:
+    monkeypatch.setenv("GH_PROJECT_WRITE_BRANCH_PREFIXES", "")
+    get_settings.cache_clear()
+    workflow = 'if [[ ! "$BRANCH_NAME" =~ ^(feat|fix)/[a-z0-9][a-z0-9._-]*$ ]]; then exit 1; fi'
+    routes = _routes()
+    routes[f"{REPO}/contents/AGENTS.md"] = "Branch prefixes: `feat/`, `fix/`."
+    routes[f"{REPO}/contents/.github/workflows"] = [
+        {"path": ".github/workflows/pipeline-pr.yaml", "type": "file"}
+    ]
+    routes[f"{REPO}/contents/.github/workflows/pipeline-pr.yaml"] = workflow
+    gh = FakeGH(routes, missing={f"{REPO}/contents/.github/agent-policy.yaml", f"{REPO}/contents/CONTRIBUTING.md"})
+
+    with use_service_factory(gh_client=gh, graphql_client=FakeGraphQL()):
+        result = await validate_publish_plan(
+            ValidatePublishPlanInput(branch="feat/Admin-login-logo-path", paths=["src/login.ts"])
+        )
+
+    assert result["data"]["can_publish"] is False
+    blocker = next(item for item in result["data"]["blockers"] if item["code"] == "branch_rejected_by_repository_policy")
+    assert "repository branch pattern" in blocker["message"]
 
 
 def test_commit_grouping_is_deterministic_and_oversized_file_is_explicit() -> None:
@@ -739,7 +806,7 @@ async def test_runtime_config_detects_removed_file_key_as_drift(tmp_path, monkey
 
     result = await reload_runtime_config()
     assert "write_branch_prefixes" in result["applied"]
-    assert get_settings().branch_prefixes() == ("chatbot/",)
+    assert get_settings().branch_prefixes() == ()
     assert result["drift_after"]["in_sync"] is True
 
 

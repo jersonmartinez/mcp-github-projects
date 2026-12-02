@@ -279,8 +279,9 @@ Read every item in `blockers`; do not retry until `can_publish=true`.
 
 Common codes:
 
-- `branch_rejected_by_mcp_allowlist` — choose a branch under
-  `GH_PROJECT_WRITE_BRANCH_PREFIXES` or update that variable and reload.
+- `branch_rejected_by_mcp_allowlist` — choose a branch under the optional
+  `GH_PROJECT_WRITE_BRANCH_PREFIXES` fence or update/unset that variable and
+  reload. The variable is unset by default.
 - `branch_rejected_by_repository_policy` — the branch violates the target
   repository's `.github/agent-policy.yaml`; do not weaken the MCP merely to
   bypass repository CI.

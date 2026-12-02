@@ -33,6 +33,7 @@ def configured_target(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GH_PROJECT_ORG_NAME", "jersonmartinez")
     monkeypatch.setenv("GH_PROJECT_REPO_NAME", "mcp-github-projects")
     monkeypatch.setenv("GH_PROJECT_PROJECT_NUMBER", "11")
+    monkeypatch.setenv("GH_PROJECT_WRITE_BRANCH_PREFIXES", "")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -237,3 +238,48 @@ async def test_create_pull_request_enforces_repository_branch_policy_before_muta
     assert result["code"] == "branch_rejected_by_repository_policy"
     assert result["effective_value"] == "chatbot/policy-rejected"
     assert result["expected_value"] == ["feat/"]
+
+
+@pytest.mark.anyio
+async def test_create_pull_request_uses_optional_global_prefix_fence(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GH_PROJECT_WRITE_BRANCH_PREFIXES", "docs/")
+    get_settings.cache_clear()
+    run_mock = AsyncMock(return_value=_cmd_result(json.dumps(PR_API_RESPONSE)))
+    with patch("core.auth.resolve_token", new=AsyncMock(return_value="tok")), \
+            patch("clients.gh_cli_client.GHCLIClient.run", new=run_mock):
+        result = await create_pull_request(
+            CreatePullRequestInput(title="Fenced", head="feat/admin-login-logo-path", base="main")
+        )
+    assert result["ok"] is False
+    assert result["code"] == "branch_rejected_by_mcp_allowlist"
+    run_mock.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_create_pull_request_enforces_repository_branch_pattern_before_mutation() -> None:
+    policy = (
+        "branch_prefixes: [feat/, fix/]\n"
+        "branch_pattern: '^(feat|fix)/[a-z0-9][a-z0-9._-]*$'\n"
+    )
+
+    async def run(args):
+        target = next((arg for arg in args if arg.startswith("repos/")), "")
+        if ".github/agent-policy.yaml" in target:
+            return _cmd_result(policy)
+        if "--method" in args:
+            raise AssertionError("POST /pulls must not be attempted")
+        raise CLIError("gh command failed: HTTP 404 Not Found", 404, "HTTP 404 Not Found")
+
+    run_mock = AsyncMock(side_effect=run)
+    with patch("core.auth.resolve_token", new=AsyncMock(return_value="tok")), \
+            patch("clients.gh_cli_client.GHCLIClient.run", new=run_mock):
+        result = await create_pull_request(
+            CreatePullRequestInput(
+                title="Invalid branch format",
+                head="fix/Admin-login-logo-path",
+                base="main",
+            )
+        )
+    assert result["ok"] is False
+    assert result["code"] == "branch_rejected_by_repository_policy"
+    assert "repository branch pattern" in result["message"]

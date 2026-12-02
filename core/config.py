@@ -312,14 +312,14 @@ class GitHubProjectSettings(BaseSettings):
         max_length=500,
         description="Optional OTLP/HTTP collector endpoint; the exporter default is used when empty.",
     )
-    # Governed commits (create_branch / commit_files): branch and path fences.
+    # Optional extra MCP fence. Repository branch policy remains authoritative.
     write_branch_prefixes: str = Field(
-        default="chatbot/",
+        default="",
         max_length=1_000,
         description=(
-            "Comma-separated branch prefixes create_branch / commit_files may "
-            "write to (GH_PROJECT_WRITE_BRANCH_PREFIXES). The default branch "
-            "is always refused."
+            "Optional comma-separated MCP-wide branch prefixes for write tools "
+            "(GH_PROJECT_WRITE_BRANCH_PREFIXES). Empty means no extra global "
+            "prefix fence; repository policy and GitHub permissions still apply."
         ),
     )
     write_path_prefixes: str = Field(

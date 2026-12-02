@@ -29,6 +29,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from clients.gh_cli_client import CommandResult  # noqa: E402
+import core.config as config_module  # noqa: E402
 from core.config import get_settings  # noqa: E402
 from core.factory import use_service_factory  # noqa: E402
 
@@ -52,6 +53,7 @@ class FakeGraphQL:
 @pytest.fixture(scope="module")
 def server_module(tmp_path_factory: pytest.TempPathFactory):
     saved = dict(os.environ)
+    saved_runtime_override = config_module._RUNTIME_SETTINGS_OVERRIDE
     os.environ.update(
         {
             "MCP_ACCESS_LEVEL": "full",
@@ -70,6 +72,7 @@ def server_module(tmp_path_factory: pytest.TempPathFactory):
     yield module
     os.environ.clear()
     os.environ.update(saved)
+    config_module._RUNTIME_SETTINGS_OVERRIDE = saved_runtime_override
     get_settings.cache_clear()
 
 

@@ -25,7 +25,8 @@ from models.responses import ToolSuccess
 from core.factory import get_service_factory
 from core.project_scope import project_context
 from services.field_defaults import compute_defaults
-from services.publish_policy import effective_branch_prefixes
+from services.publish_policy import branch_policy_rejection, effective_branch_policy
+from tools.repository_content import _check_branch
 
 logger = logging.getLogger(__name__)
 
@@ -755,7 +756,23 @@ async def create_pull_request(params: CreatePullRequestInput) -> dict:
         # patch publisher so existing cross-repository PR workflows are not
         # unintentionally narrowed here.
         head_branch = params.head.split(":", 1)[1] if ":" in params.head else params.head
-        policy, repository_prefixes, policy_source, inferred_conflicting = await effective_branch_prefixes(repo, params.base)
+        branch_refusal = _check_branch(head_branch, params.base)
+        if branch_refusal:
+            prefixes = list(get_settings().branch_prefixes())
+            return build_error_response(
+                error_type="validation",
+                message=branch_refusal,
+                suggestion="Use a syntactically valid branch and any optional configured MCP prefix.",
+                code="branch_rejected_by_mcp_allowlist" if prefixes else "invalid_branch_name",
+                config_key="GH_PROJECT_WRITE_BRANCH_PREFIXES" if prefixes else None,
+                effective_value=head_branch,
+                expected_value=prefixes or None,
+                requires_reload=bool(prefixes),
+            )
+
+        policy, repository_prefixes, repository_pattern, policy_source, inferred_conflicting = (
+            await effective_branch_policy(repo, params.base)
+        )
         if policy.error:
             return build_error_response(
                 error_type="validation",
@@ -776,12 +793,12 @@ async def create_pull_request(params: CreatePullRequestInput) -> dict:
                 remediation="Resolve the repository policy contradiction before publishing; no pull request mutation was attempted.",
                 details={"policy_source": policy_source},
             )
-        if repository_prefixes and not any(head_branch.startswith(prefix) for prefix in repository_prefixes):
+        policy_refusal = branch_policy_rejection(head_branch, repository_prefixes, repository_pattern)
+        if policy_refusal:
             return build_error_response(
                 error_type="validation",
                 message=(
-                    f"Pull-request head branch '{head_branch}' does not match repository branch prefixes "
-                    f"{list(repository_prefixes)} from {policy_source}."
+                    f"Pull-request head branch {policy_refusal} from {policy_source}."
                 ),
                 suggestion="Rename the branch or update the repository policy before opening the pull request.",
                 code="branch_rejected_by_repository_policy",

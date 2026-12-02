@@ -14,10 +14,9 @@ Read tools (``contents.read``):
 
 Write tools (``contents.write``), fenced by configuration:
 
-* ``create_branch`` — only names starting with one of
-  ``GH_PROJECT_WRITE_BRANCH_PREFIXES`` (default ``chatbot/``); never the
-  default branch.
-* ``commit_files`` — one commit on such a branch through the GraphQL
+* ``create_branch`` — repository policy when available, plus the optional
+  ``GH_PROJECT_WRITE_BRANCH_PREFIXES`` MCP-wide fence; never the default branch.
+* ``commit_files`` — one commit on a policy-approved branch through the GraphQL
   ``createCommitOnBranch`` mutation, so the commit is attributed to the token
   owner (the end user with per-request credentials) and verified by GitHub.
   It accepts either full file contents or a bounded unified diff tied to an
@@ -46,7 +45,7 @@ from core.error_handling import build_error_response, handle_tool_error
 from core.factory import get_service_factory
 from core.hardening import bounded_text
 from models.responses import ToolSuccess
-from services.publish_policy import infer_documented_branch_prefixes, load_agent_policy
+from services.publish_policy import branch_policy_rejection, effective_branch_policy
 
 MAX_TREE_ENTRIES = 1_000
 MAX_FILE_CHARS = 60_000
@@ -416,7 +415,7 @@ def _check_branch(name: str, default_branch: str) -> str | None:
     if name == default_branch:
         return f"writing to the default branch '{default_branch}' is not allowed; use a pull request"
     prefixes = get_settings().branch_prefixes()
-    if not prefixes or not any(name.startswith(prefix) for prefix in prefixes):
+    if prefixes and not any(name.startswith(prefix) for prefix in prefixes):
         return (
             f"branch '{name}' must start with one of {list(prefixes)} "
             "(GH_PROJECT_WRITE_BRANCH_PREFIXES)"
@@ -443,14 +442,14 @@ def _check_write_path(path: str) -> str | None:
 
 
 class CreateBranchInput(_RepoTarget):
-    name: str = Field(min_length=1, max_length=200, description="New branch name; must start with an allowed prefix (see server_info / GH_PROJECT_WRITE_BRANCH_PREFIXES).")
+    name: str = Field(min_length=1, max_length=200, description="New branch name; repository policy and any optional GH_PROJECT_WRITE_BRANCH_PREFIXES fence are enforced.")
     from_ref: str = Field(default="", max_length=200, description="Branch or commit SHA to start from; empty = default branch.")
 
 
 async def create_branch(params: CreateBranchInput) -> dict:
     """Create a branch in the configured repository from the default branch (or `from_ref`).
 
-    Only names with an allowed prefix are accepted and the default branch is
+    Repository naming policy is enforced when available; the default branch is
     never written. Use it before commit_files, then open a pull request.
     """
     try:
@@ -466,26 +465,23 @@ async def create_branch(params: CreateBranchInput) -> dict:
         # enforced here as well as in validate_publish_plan/commit_patch. An
         # explicit agent policy is authoritative; documented conventional
         # prefixes are a fail-safe when no machine-readable policy exists.
-        policy = await load_agent_policy(repo, default_branch)
-        policy_prefixes = policy.branch_prefixes
-        policy_source = policy.source
+        policy, policy_prefixes, policy_pattern, policy_source, inferred_conflicting = (
+            await effective_branch_policy(repo, default_branch)
+        )
         if policy.error:
             return _invalid(
                 f"{policy.source} could not be parsed: {policy.error}",
                 "Fix the repository policy YAML before creating branches.",
             )
-        inferred_conflicting = False
-        if not policy_prefixes:
-            policy_prefixes, inferred_source, inferred_conflicting = await infer_documented_branch_prefixes(repo, default_branch)
-            policy_source = inferred_source or policy_source
         if inferred_conflicting:
             return _invalid(
                 f"repository documentation and workflow branch validators in {policy_source} do not share an allowed prefix",
                 "Add an explicit .github/agent-policy.yaml or align the documentation and CI validator before creating branches.",
             )
-        if policy_prefixes and not any(name.startswith(prefix) for prefix in policy_prefixes):
+        policy_refusal = branch_policy_rejection(name, policy_prefixes, policy_pattern)
+        if policy_refusal:
             return _invalid(
-                f"branch '{name}' does not match repository branch prefixes {list(policy_prefixes)} from {policy_source}",
+                f"{policy_refusal} from {policy_source}",
                 "Rename the branch to satisfy repository policy; do not weaken the MCP allowlist to bypass repository CI.",
             )
         source = params.from_ref.strip() or default_branch
@@ -537,7 +533,7 @@ class FileChange(BaseModel):
 
 
 class CommitFilesInput(_RepoTarget):
-    branch: str = Field(min_length=1, max_length=200, description="Existing branch with an allowed prefix (create it with create_branch).")
+    branch: str = Field(min_length=1, max_length=200, description="Existing branch accepted by repository policy and any optional MCP branch-prefix fence.")
     message: str = Field(min_length=1, max_length=2_000, description="Commit message headline (Conventional Commits recommended), optional body after a blank line.")
     files: list[FileChange] = Field(default_factory=list, max_length=MAX_COMMIT_FILES, description="Files to add or overwrite (full content).")
     deletions: list[str] = Field(default_factory=list, max_length=MAX_COMMIT_FILES, description="Paths to delete.")
@@ -589,6 +585,25 @@ async def commit_files(params: CommitFilesInput) -> dict:
         reason = _check_branch(branch, default_branch)
         if reason:
             return _invalid(reason, "Create an allowed branch with create_branch first.")
+        policy, policy_prefixes, policy_pattern, policy_source, inferred_conflicting = (
+            await effective_branch_policy(repo, default_branch)
+        )
+        if policy.error:
+            return _invalid(
+                f"{policy.source} could not be parsed: {policy.error}",
+                "Fix the repository policy YAML before committing.",
+            )
+        if inferred_conflicting:
+            return _invalid(
+                f"repository documentation and workflow branch validators in {policy_source} do not share an allowed prefix",
+                "Add an explicit .github/agent-policy.yaml or align the documentation and CI validator before committing.",
+            )
+        policy_refusal = branch_policy_rejection(branch, policy_prefixes, policy_pattern)
+        if policy_refusal:
+            return _invalid(
+                f"{policy_refusal} from {policy_source}",
+                "Rename the branch to satisfy repository policy before committing.",
+            )
         if patch_files:
             repo_head = await _api(f"repos/{repo}/git/ref/heads/{quote(branch, safe='/')}")
             actual_head = ((repo_head or {}).get("object") or {}).get("sha")
