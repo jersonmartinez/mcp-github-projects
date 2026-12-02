@@ -21,6 +21,15 @@ or call it (`server_info.tool_exposure` reports how many are hidden, including
 `hidden_delete_tools`). The variable is **`MCP_`-prefixed** (not `GH_PROJECT_`),
 matching the write-policy variable convention in `mcp-monday-projects`.
 
+`MCP_ACCESS_LEVEL=dangerous_write` is a least-privilege level for protected
+publishing and dangerous operations. Its tool registry remains the write-level
+surface: it does **not** expose permanent-delete tools. Those remain exclusive
+to the backwards-compatible `full` level and still require their own
+`confirm=true`. Use `write` for normal publication and reserve the dangerous
+level for trusted operators.
+Protected workflow/config publishing additionally requires configuration opt-in
+plus explicit `confirm_protected` and `confirm_dangerous` per operation.
+
 The five permanent-delete tools (`delete_project_item`, `delete_issue`,
 `delete_issue_comment`, `delete_label`, `delete_milestone`) are the only tools
 classified *delete*. They appear ONLY at `full`, and each refuses unless called
@@ -84,6 +93,8 @@ This is the parity concept with `mcp-monday-projects`' `MONDAY_WORKSPACE_ID`.
 | `actions.read` | List workflows, runs, artifacts, environments and deployments; read check runs, commit statuses and job logs |
 | `actions.write` | Re-run/cancel workflow runs, dispatch `workflow_dispatch` workflows, create deployments, and create repository Actions placeholders |
 | `repositories.write` | Create repositories for a user or organization |
+| `server.read` | Inspect server capabilities, effective redacted runtime configuration, and diagnostics |
+| `server.write` | Hot-reload safe runtime configuration keys (never transport/auth/registry secrets) |
 
 ---
 

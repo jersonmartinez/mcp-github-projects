@@ -408,7 +408,12 @@ class TestStableToolSchemas:
         # Rebaselined for their review hardening: descriptions now document that
         # exact-name matches are preserved and that GitHub's secret write is a
         # non-atomic upsert. Parameter and output shapes are unchanged.
-        assert digest == "4a37f3be987e8b7af99fb3f7c0597ffa700797f6bea0a93ce383f4c27f8f812b", (
+        # Rebaselined for the secure agent publishing platform: the registry
+        # gains additive runtime-configuration, diagnostics, publish-validation,
+        # patch-preview/commit, and recovery tools without changing existing
+        # tool parameter shapes; some descriptions document the stronger
+        # publish-policy behavior.
+        assert digest == "0744eb9231af275847e4bdb6701f977ac4d409c4f11d8d84a752701ea4b1a93d", (
             f"Stable tool schema digest changed: {digest}. "
             "Update intentionally and document the protocol change."
         )

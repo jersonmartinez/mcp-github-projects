@@ -134,6 +134,15 @@ def build_error_response(
     upstream: str | None = None,
     endpoint: str | None = None,
     attempts: int | None = None,
+    code: str | None = None,
+    remediation: str | None = None,
+    config_path: str | None = None,
+    config_key: str | None = None,
+    effective_value: str | int | float | bool | list[str] | None = None,
+    expected_value: str | int | float | bool | list[str] | None = None,
+    requires_reload: bool | None = None,
+    requires_restart: bool | None = None,
+    details: dict | None = None,
 ) -> dict:
     """Construct a standardized error response dict.
 
@@ -170,6 +179,15 @@ def build_error_response(
         upstream=upstream,
         endpoint=endpoint,
         attempts=attempts,
+        code=code,
+        remediation=remediation,
+        config_path=config_path,
+        config_key=config_key,
+        effective_value=effective_value,
+        expected_value=expected_value,
+        requires_reload=requires_reload,
+        requires_restart=requires_restart,
+        details=details,
     ).model_dump()
 
 

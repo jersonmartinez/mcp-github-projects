@@ -5,7 +5,7 @@ Covers:
     valid values, invalid rejection);
   - the single-source-of-truth classification: EVERY registered tool resolves
     to a read/write/delete tier (no tool is left unclassified);
-  - exposure per level (read < write < full), including that the five
+  - exposure per level (read < write == dangerous_write exposure < full), including that the five
     permanent-delete tools are hidden below 'full';
   - the server_info diagnostics tool reports the level and scope lock.
 
@@ -75,7 +75,7 @@ def test_scope_lock_defaults_to_false() -> None:
     assert settings.scope_lock is False
 
 
-@pytest.mark.parametrize("value", ["read", "write", "full", "READ", "Full", " write "])
+@pytest.mark.parametrize("value", ["read", "write", "dangerous_write", "full", "READ", "Full", " write "])
 def test_access_level_valid_values(monkeypatch, value: str) -> None:
     monkeypatch.setenv("MCP_ACCESS_LEVEL", value)
     settings = GitHubProjectSettings()
@@ -108,6 +108,7 @@ def test_access_level_parse_helper() -> None:
     assert AccessLevel.parse(None) is AccessLevel.WRITE
     assert AccessLevel.parse("") is AccessLevel.WRITE
     assert AccessLevel.parse("read") is AccessLevel.READ
+    assert AccessLevel.parse("dangerous_write") is AccessLevel.DANGEROUS_WRITE
     assert AccessLevel.parse("FULL") is AccessLevel.FULL
     with pytest.raises(ValueError):
         AccessLevel.parse("nope")
@@ -190,11 +191,13 @@ def test_full_level_exposes_everything_including_deletes() -> None:
 
 
 def test_level_monotonicity() -> None:
-    """read ⊆ write ⊆ full."""
+    """read ⊆ write == dangerous_write tool exposure ⊆ full."""
     read = set(tools_for_level(AccessLevel.READ))
     write = set(tools_for_level(AccessLevel.WRITE))
+    dangerous = set(tools_for_level(AccessLevel.DANGEROUS_WRITE))
     full = set(tools_for_level(AccessLevel.FULL))
     assert read <= write <= full
+    assert dangerous == write
 
 
 def test_is_exposed_matrix() -> None:
@@ -202,7 +205,16 @@ def test_is_exposed_matrix() -> None:
     assert not is_exposed("create_label", AccessLevel.READ)
     assert is_exposed("create_label", AccessLevel.WRITE)
     assert not is_exposed("delete_label", AccessLevel.WRITE)
+    assert not is_exposed("delete_label", AccessLevel.DANGEROUS_WRITE)
     assert is_exposed("delete_label", AccessLevel.FULL)
+
+
+def test_dangerous_write_does_not_expose_permanent_delete_tools() -> None:
+    dangerous = set(tools_for_level(AccessLevel.DANGEROUS_WRITE))
+    assert "commit_patch" in dangerous
+    assert not (dangerous & DELETE_TOOLS)
+    counts = level_counts(AccessLevel.DANGEROUS_WRITE)
+    assert counts["hidden_delete_tools"] == len(DELETE_TOOLS)
 
 
 def test_level_counts_report_hidden_deletes() -> None:

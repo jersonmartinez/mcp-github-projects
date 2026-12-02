@@ -88,6 +88,7 @@ class GitHubProjectSettings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        populate_by_name=True,
     )
 
     # ── Profile selection ────────────────────────────────────────
@@ -229,7 +230,7 @@ class GitHubProjectSettings(BaseSettings):
     # ── Access level & scope lock (issue #34) ────────────────────
     # access_level reads MCP_ACCESS_LEVEL (NO GH_PROJECT_ prefix — parity with
     # mcp-monday-projects, whose write-policy vars are MCP_-prefixed). It
-    # governs which tools the server registers: read < write < full.
+    # governs which tools the server registers: read < write == dangerous_write exposure < full.
     access_level: str = Field(
         default="write",
         validation_alias="MCP_ACCESS_LEVEL",
@@ -336,6 +337,72 @@ class GitHubProjectSettings(BaseSettings):
         description=(
             "Comma-separated exact non-workflow .github paths commit_files may "
             "touch (GH_PROJECT_ALLOWED_GITHUB_CONFIG_PATHS); empty denies all."
+        ),
+    )
+
+    # ── Secure publishing control plane ─────────────────────────
+    config_file: str = Field(
+        default=".env",
+        max_length=1_000,
+        description=(
+            "Optional configuration source file inspected by get_runtime_config "
+            "and reload_config (GH_PROJECT_CONFIG_FILE). Defaults to .env."
+        ),
+    )
+    publish_max_files_per_commit: int = Field(
+        default=50,
+        ge=1,
+        le=200,
+        description=(
+            "Maximum files in one governed commit before publishing is split "
+            "into multiple commits (GH_PROJECT_PUBLISH_MAX_FILES_PER_COMMIT)."
+        ),
+    )
+    publish_max_commit_bytes: int = Field(
+        default=1_000_000,
+        ge=10_000,
+        le=5_000_000,
+        description=(
+            "Maximum UTF-8 payload bytes in one governed commit "
+            "(GH_PROJECT_PUBLISH_MAX_COMMIT_BYTES)."
+        ),
+    )
+    publish_operations_dir: str = Field(
+        default="",
+        max_length=1_000,
+        description=(
+            "Optional directory for publish-operation recovery records "
+            "(GH_PROJECT_PUBLISH_OPERATIONS_DIR); empty uses the cache directory."
+        ),
+    )
+    protected_write_paths: str = Field(
+        default=".github/workflows/**",
+        max_length=4_000,
+        description=(
+            "Comma-separated glob patterns requiring dangerous-write confirmation "
+            "(GH_PROJECT_PROTECTED_WRITE_PATHS)."
+        ),
+    )
+    allow_workflow_write_with_confirmation: bool = Field(
+        default=False,
+        description=(
+            "When true, workflow paths outside the exact workflow allowlist may "
+            "be written only with explicit dangerous-write confirmation "
+            "(GH_PROJECT_ALLOW_WORKFLOW_WRITE_WITH_CONFIRMATION)."
+        ),
+    )
+    require_protected_write_confirmation: bool = Field(
+        default=True,
+        description=(
+            "Require confirm_protected/confirm_dangerous for protected publish "
+            "paths (GH_PROJECT_REQUIRE_PROTECTED_WRITE_CONFIRMATION)."
+        ),
+    )
+    publish_audit_enabled: bool = Field(
+        default=True,
+        description=(
+            "Write secret-free audit records for protected publishing operations "
+            "(GH_PROJECT_PUBLISH_AUDIT_ENABLED)."
         ),
     )
 
@@ -525,12 +592,16 @@ class GitHubProjectSettings(BaseSettings):
             )
         self.auth_mode = auth_mode
 
-        # Validate & normalize the access level (read | write | full).
+        # Validate the access level. ``dangerous_write`` is deliberately
+        # narrower than the legacy ``full`` level: it authorizes protected
+        # publishing inside tools that explicitly check for it, but it does not
+        # expose permanent-delete tools. This preserves least privilege while
+        # keeping ``full`` backwards compatible.
         access = (self.access_level or "write").strip().lower()
-        if access not in ("read", "write", "full"):
+        if access not in ("read", "write", "dangerous_write", "full"):
             raise ValueError(
-                "MCP_ACCESS_LEVEL must be 'read', 'write', or 'full' "
-                f"(got '{self.access_level}')."
+                "MCP_ACCESS_LEVEL must be 'read', 'write', 'dangerous_write', or "
+                f"'full' (got '{self.access_level}')."
             )
         self.access_level = access
 
@@ -654,12 +725,47 @@ class GitHubProjectSettings(BaseSettings):
                 paths.append(path)
         return tuple(dict.fromkeys(paths))
 
+    def protected_write_globs(self) -> tuple[str, ...]:
+        """Return glob patterns whose writes need dangerous-write confirmation."""
+        return tuple(
+            pattern.strip().lstrip("/")
+            for pattern in self.protected_write_paths.split(",")
+            if pattern.strip()
+        )
+
+    def publish_operations_path(self) -> Path:
+        """Return the directory used for publish-operation recovery records."""
+        if self.publish_operations_dir.strip():
+            return Path(self.publish_operations_dir).expanduser()
+        return self.cache_path.expanduser().parent / "publish-operations"
+
+
+def configured_config_file() -> Path:
+    """Return the configuration file used for runtime drift/reload inspection."""
+    return Path(os.environ.get("GH_PROJECT_CONFIG_FILE", ".env")).expanduser()
+
+
+_RUNTIME_SETTINGS_OVERRIDE: GitHubProjectSettings | None = None
 
 
 @lru_cache
 def get_settings() -> GitHubProjectSettings:
     """Return cached GitHubProjectSettings instance."""
-    return GitHubProjectSettings()
+    if _RUNTIME_SETTINGS_OVERRIDE is not None:
+        return _RUNTIME_SETTINGS_OVERRIDE
+    return GitHubProjectSettings(_env_file=configured_config_file())
+
+
+def install_runtime_settings(settings: GitHubProjectSettings) -> None:
+    """Install a validated hot-reloaded settings object for subsequent callers.
+
+    Server registration, transport middleware and authentication middleware are
+    intentionally not mutated by this hook; reload_config only applies the
+    hot-reloadable subset and reports restart-required keys separately.
+    """
+    global _RUNTIME_SETTINGS_OVERRIDE
+    _RUNTIME_SETTINGS_OVERRIDE = settings
+    get_settings.cache_clear()
 
 
 # Exit code for an operator configuration error. Distinct from 1 (auth /

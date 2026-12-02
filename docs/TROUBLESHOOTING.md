@@ -252,6 +252,73 @@ Assignees are applied **after** the issue exists, as a separate best-effort step
 
 `GH_PROJECT_REPO_NAME` remains required even for an organization-owned Project V2 because issue creation, labels, milestones, assignees, and issue/PR-to-project linking use a repository. Set it to the repository that owns the work items; `GH_PROJECT_ORG_NAME` and `GH_PROJECT_PROJECT_NUMBER` identify the organization project itself.
 
+## Configuration changed on disk but the MCP still uses old values
+
+**Diagnosis:** call `get_runtime_config`. Inspect `drift.changes[]`; each entry
+has `action`, `config_key`, redacted/effective values, and exact remediation.
+
+**Resolution:**
+
+- `hot_reload_available` — call `reload_config`.
+- `env_shadowed` — the process environment wins over the file. Update or remove
+  the environment variable in the container deployment and restart; editing the
+  file alone cannot apply that key.
+- `restart_required` — transport, auth, middleware, logging, access-level,
+  tool-profile or registry keys are process-bound. Restart/recreate the MCP
+  container.
+
+`reload_config` never hot-swaps secrets or security middleware. It returns
+`applied`, `skipped`, and `requires_restart` explicitly. If restart-required
+drift exists, pass `acknowledge_restart_required=true` only when you accept an
+independent partial hot reload; otherwise restart first.
+
+## Publish validation blocks a branch or path
+
+**Diagnosis:** `validate_publish_plan` is the authoritative pre-write check.
+Read every item in `blockers`; do not retry until `can_publish=true`.
+
+Common codes:
+
+- `branch_rejected_by_mcp_allowlist` — choose a branch under
+  `GH_PROJECT_WRITE_BRANCH_PREFIXES` or update that variable and reload.
+- `branch_rejected_by_repository_policy` — the branch violates the target
+  repository's `.github/agent-policy.yaml`; do not weaken the MCP merely to
+  bypass repository CI.
+- `mcp_repository_policy_mismatch` — the MCP and repository policies do not
+  overlap. Align the MCP prefixes before publishing.
+- `protected_github_path_denied` / `confirmation_required` /
+  `dangerous_write_required` — the path is protected. Use exact allowlists or
+  the explicit workflow-write opt-in, then pass `confirm_protected` and
+  `confirm_dangerous` with dangerous-write access.
+- `full_file_overwrite_risk_unacknowledged` — prefer patch publication or
+  explicitly acknowledge overwrite risk after checking remote state.
+
+## Patch does not apply or branch head changed
+
+A patch is tied to exact remote context. If `preview_patch` returns
+`applies_cleanly=false` or `commit_patch` returns `branch_head_changed`, refresh
+the worktree/diff from the current branch head, regenerate the patch, preview
+it again, and retry with the current `expected_head_sha`. This prevents dirty
+or mixed workspace contents from overwriting unrelated remote work.
+
+## Publish operation state is unknown
+
+**Symptom:** `commit_patch` returns `publish_operation_unknown` or
+`publish_operation_requires_recovery`.
+
+**Resolution:**
+
+1. Do not repeat the mutation.
+2. Call `recover_publish_operation` with the same `operation_id`.
+3. Inspect `verified_paths`, `mismatches`, and `commits_completed`.
+4. Resume only with the exact original patch and `resume=true` after the remote
+   state is understood. Files already verified are skipped.
+5. If the operation record was lost with the container filesystem, inspect the
+   branch directly before creating a fresh operation.
+
+See [SECURE_PUBLISHING.md](SECURE_PUBLISHING.md) for the complete recovery
+protocol.
+
 ## Incomplete pull-request mutation response
 
 **Symptom:** `create_pull_request` or `update_pull_request` returns an
