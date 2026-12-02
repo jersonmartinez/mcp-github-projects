@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-02
+
+### 🚀 Features
+
+- **Add secure agent publication control plane** by @jersonmartinez in [#202](https://github.com/jersonmartinez/mcp-github-projects/pull/202).
+
 ### 🚀 Features
 
 - Add a secure agent publishing control plane: `get_runtime_config`, `reload_config`, `diagnose_setup`, `get_capabilities`, `validate_publish_plan`, `preview_patch`, `commit_patch`, and `recover_publish_operation`.
@@ -25,6 +31,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### 📚 Documentation
 
 - Document the secure publishing architecture, repository agent-policy schema, configuration, recovery protocol, troubleshooting, and structured error examples in `docs/SECURE_PUBLISHING.md`.
+
+### 📦 Release data
+
+- **Version:** `v1.11.0` (`minor` bump from `v1.10.1` — new user-facing capability).
+- **Compatibility:** ✅ backwards-compatible feature release.
+- **Source:** pull request [#202](https://github.com/jersonmartinez/mcp-github-projects/pull/202); merge commit `5138adb10188`.
+- **Scope:** includes curated changes that were accumulated under `[Unreleased]` before automation.
+- **Compare:** [`v1.10.1...v1.11.0`](https://github.com/jersonmartinez/mcp-github-projects/compare/v1.10.1...v1.11.0).
+- **Container image:** `ghcr.io/jersonmartinez/mcp-github-projects:1.11.0` (also `ghcr.io/jersonmartinez/mcp-github-projects:1.11` and `ghcr.io/jersonmartinez/mcp-github-projects:latest`).
+- **Upgrade:** `docker pull ghcr.io/jersonmartinez/mcp-github-projects:1.11.0`.
 
 ## [1.10.1] - 2026-12-01
 
