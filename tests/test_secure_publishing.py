@@ -11,6 +11,7 @@ from clients.gh_cli_client import CommandResult
 from core.config import get_settings
 from core.factory import use_service_factory
 from core.runtime_config import effective_config_snapshot, inspect_config_drift, reload_runtime_config
+from services.publish_policy import _documented_prefixes
 from services.publish_operations import PublishOperationStore, fingerprint_payload, generated_operation_id
 from tools.publishing import (
     CommitPatchInput,
@@ -738,6 +739,56 @@ async def test_validate_publish_plan_uses_workflow_and_doc_branch_conventions() 
     assert any(blocker["code"] == "branch_rejected_by_repository_policy" for blocker in rejected["data"]["blockers"])
     assert accepted["data"]["can_publish"] is True, accepted["data"]["blockers"]
     assert accepted["data"]["policy"]["repository_branch_prefixes"] == ["docs/", "feat/", "fix/"]
+
+
+def test_documented_prefix_parser_splits_inline_type_alternation() -> None:
+    agents = (
+        "PR branch naming uses `<type>` in "
+        "`feat|fix|docs|chore|refactor|ci|build|perf|test`."
+    )
+    assert _documented_prefixes(agents) == {
+        "feat/", "fix/", "docs/", "chore/", "refactor/", "ci/", "build/", "perf/", "test/",
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("branch", ["feat/admin-login-logo-path", "fix/admin-login-logo-path"])
+async def test_workflow_and_agent_type_list_override_incomplete_contributor_prefix_parse(
+    branch: str,
+) -> None:
+    """A precise agent type list must not lose a prefix found incompletely in CONTRIBUTING."""
+    workflow = (
+        'if [[ ! "$BRANCH_NAME" =~ '
+        '^(feat|fix|docs|chore|refactor|ci|build|perf|test)/'
+        '[a-z0-9][a-z0-9._-]*$ ]]; then exit 1; fi'
+    )
+    agents = (
+        "PR branch naming requires `<type>` from "
+        "`feat|fix|docs|chore|refactor|ci|build|perf|test`."
+    )
+    contributing = (
+        "Branch prefixes: `fix/`, `docs/`, `chore/`, `refactor/`, "
+        "`ci/`, `build/`, `perf/`, `test/`."
+    )
+    routes = _routes()
+    routes[f"{REPO}/contents/AGENTS.md"] = agents
+    routes[f"{REPO}/contents/CONTRIBUTING.md"] = contributing
+    routes[f"{REPO}/contents/.github/workflows"] = [
+        {"path": ".github/workflows/pipeline-pr.yaml", "type": "file"}
+    ]
+    routes[f"{REPO}/contents/.github/workflows/pipeline-pr.yaml"] = workflow
+    gh = FakeGH(routes, missing={f"{REPO}/contents/.github/agent-policy.yaml"})
+
+    with use_service_factory(gh_client=gh, graphql_client=FakeGraphQL()):
+        result = await validate_publish_plan(
+            ValidatePublishPlanInput(branch=branch, paths=["src/login.ts"], base_branch="main")
+        )
+
+    data = result["data"]
+    assert data["can_publish"] is True, data["blockers"]
+    assert data["policy"]["repository_branch_prefixes"] == [
+        "build/", "chore/", "ci/", "docs/", "feat/", "fix/", "perf/", "refactor/", "test/",
+    ]
 
 
 @pytest.mark.anyio
