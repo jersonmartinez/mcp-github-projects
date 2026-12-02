@@ -7,9 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.3] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- **Parse pipe-delimited branch prefixes from AGENTS.md** by @jersonmartinez in [#206](https://github.com/jersonmartinez/mcp-github-projects/pull/206).
+
 ### Fixed
 
 - Parse pipe-separated branch-type lists in agent guidance so documentation/workflow policy intersections do not omit valid types such as `feat/`.
+
+### 📦 Release data
+
+- **Version:** `v1.11.3` (`patch` bump from `v1.11.2` — corrected behavior).
+- **Compatibility:** ✅ backwards-compatible fix or maintenance release.
+- **Source:** pull request [#206](https://github.com/jersonmartinez/mcp-github-projects/pull/206); merge commit `d181fdf15f90`.
+- **Scope:** includes curated changes that were accumulated under `[Unreleased]` before automation.
+- **Compare:** [`v1.11.2...v1.11.3`](https://github.com/jersonmartinez/mcp-github-projects/compare/v1.11.2...v1.11.3).
+- **Container image:** `ghcr.io/jersonmartinez/mcp-github-projects:1.11.3` (also `ghcr.io/jersonmartinez/mcp-github-projects:1.11` and `ghcr.io/jersonmartinez/mcp-github-projects:latest`).
+- **Upgrade:** `docker pull ghcr.io/jersonmartinez/mcp-github-projects:1.11.3`.
 
 ## [1.11.2] - 2026-12-02
 
