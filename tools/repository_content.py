@@ -46,6 +46,7 @@ from core.error_handling import build_error_response, handle_tool_error
 from core.factory import get_service_factory
 from core.hardening import bounded_text
 from models.responses import ToolSuccess
+from services.publish_policy import infer_documented_branch_prefixes, load_agent_policy
 
 MAX_TREE_ENTRIES = 1_000
 MAX_FILE_CHARS = 60_000
@@ -103,7 +104,7 @@ def _invalid(message: str, suggestion: str) -> dict:
     )
 
 
-def _parse_unified_patch(patch: str) -> list[dict[str, Any]]:
+def _parse_unified_patch(patch: str, *, max_files: int = MAX_COMMIT_FILES) -> list[dict[str, Any]]:
     """Parse the supported, text-only subset of unified git diffs."""
     files: list[dict[str, Any]] = []
     current: dict[str, Any] | None = None
@@ -164,8 +165,8 @@ def _parse_unified_patch(patch: str) -> list[dict[str, Any]]:
             new_count = sum(op != "-" for op, _ in part["ops"])
             if old_count != part["old_count"] or new_count != part["new_count"]:
                 raise ValueError("hunk line counts do not match the header")
-    if len(files) > MAX_COMMIT_FILES:
-        raise ValueError(f"patch changes more than {MAX_COMMIT_FILES} files")
+    if len(files) > max_files:
+        raise ValueError(f"patch changes more than {max_files} files")
     paths = [item["new_path"] or item["old_path"] for item in files]
     if len(set(paths)) != len(paths):
         raise ValueError("patch contains a duplicate file path")
@@ -460,6 +461,33 @@ async def create_branch(params: CreateBranchInput) -> dict:
         reason = _check_branch(name, default_branch)
         if reason:
             return _invalid(reason, "Choose a branch name with an allowed prefix.")
+
+        # Branch creation is a mutation, so repository publication policy is
+        # enforced here as well as in validate_publish_plan/commit_patch. An
+        # explicit agent policy is authoritative; documented conventional
+        # prefixes are a fail-safe when no machine-readable policy exists.
+        policy = await load_agent_policy(repo, default_branch)
+        policy_prefixes = policy.branch_prefixes
+        policy_source = policy.source
+        if policy.error:
+            return _invalid(
+                f"{policy.source} could not be parsed: {policy.error}",
+                "Fix the repository policy YAML before creating branches.",
+            )
+        inferred_conflicting = False
+        if not policy_prefixes:
+            policy_prefixes, inferred_source, inferred_conflicting = await infer_documented_branch_prefixes(repo, default_branch)
+            policy_source = inferred_source or policy_source
+        if inferred_conflicting:
+            return _invalid(
+                f"repository documentation and workflow branch validators in {policy_source} do not share an allowed prefix",
+                "Add an explicit .github/agent-policy.yaml or align the documentation and CI validator before creating branches.",
+            )
+        if policy_prefixes and not any(name.startswith(prefix) for prefix in policy_prefixes):
+            return _invalid(
+                f"branch '{name}' does not match repository branch prefixes {list(policy_prefixes)} from {policy_source}",
+                "Rename the branch to satisfy repository policy; do not weaken the MCP allowlist to bypass repository CI.",
+            )
         source = params.from_ref.strip() or default_branch
         if re.fullmatch(r"[0-9a-f]{40}", source):
             sha = source
@@ -468,10 +496,22 @@ async def create_branch(params: CreateBranchInput) -> dict:
             sha = ((ref or {}).get("object") or {}).get("sha")
             if not sha:
                 return _invalid(f"source ref '{source}' was not found", "Pass an existing branch or a full commit SHA.")
-        created = await get_service_factory().gh().run(
-            ["api", "--method", "POST", f"repos/{repo}/git/refs", "-f", f"ref=refs/heads/{name}", "-f", f"sha={sha}"]
-        )
-        payload = json.loads(created.stdout) if created.stdout.strip() else {}
+        reused_existing = False
+        try:
+            created = await get_service_factory().gh().run(
+                ["api", "--method", "POST", f"repos/{repo}/git/refs", "-f", f"ref=refs/heads/{name}", "-f", f"sha={sha}"]
+            )
+            payload = json.loads(created.stdout) if created.stdout.strip() else {}
+        except Exception as exc:  # noqa: BLE001 - reconcile an exists race explicitly
+            error_text = f"{exc} {getattr(exc, 'stderr', '')}".lower()
+            if "already exists" not in error_text and "422" not in error_text:
+                raise
+            existing = await _api(f"repos/{repo}/git/ref/heads/{quote(name, safe='/')}")
+            existing_sha = ((existing or {}).get("object") or {}).get("sha")
+            if not existing_sha:
+                raise
+            payload = {"object": {"sha": existing_sha}}
+            reused_existing = True
         return ToolSuccess(
             data={
                 "repository": repo,
@@ -479,7 +519,12 @@ async def create_branch(params: CreateBranchInput) -> dict:
                 "from": source,
                 "sha": ((payload or {}).get("object") or {}).get("sha", sha),
                 "url": f"https://github.com/{repo}/tree/{quote(name, safe='/')}",
-                "message": f"Branch '{name}' created from '{source}'.",
+                "reused_existing": reused_existing,
+                "message": (
+                    f"Branch '{name}' already exists; reconciled its current head without retrying the create mutation."
+                    if reused_existing
+                    else f"Branch '{name}' created from '{source}'."
+                ),
             }
         ).model_dump()
     except Exception as exc:

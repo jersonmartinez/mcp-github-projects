@@ -1,15 +1,17 @@
 """Access-level and scope-lock enforcement — the single source of truth.
 
-This module classifies every registered MCP tool into one of three access
+This module classifies every registered MCP tool into one of the access
 tiers and exposes the machinery that the server uses to decide which tools to
 register for a given ``MCP_ACCESS_LEVEL`` and to fence every mutation to the
 configured target when ``GH_PROJECT_SCOPE_LOCK`` is on.
 
-Three access levels (parity with mcp-monday-projects, richer 3-tier model):
+Four access levels (backwards-compatible extension of the original 3-tier model):
 
     read   — only read-only tools are exposed.
     write  — today's operational surface: create / update / close / archive,
              but NO permanent deletes (this is the DEFAULT, nothing removed).
+    dangerous_write — write-level tool exposure plus protected-publish
+             authorization inside tools that explicitly check for it.
     full   — everything, including the permanent-delete tools.
 
 Tool classification (``ToolAccess``):
@@ -44,10 +46,11 @@ from core.exceptions import ScopeLockError
 
 
 class AccessLevel(str, Enum):
-    """The three server-wide access levels (``MCP_ACCESS_LEVEL``)."""
+    """Server-wide access levels (``MCP_ACCESS_LEVEL``)."""
 
     READ = "read"
     WRITE = "write"
+    DANGEROUS_WRITE = "dangerous_write"
     FULL = "full"
 
     @classmethod
@@ -65,7 +68,7 @@ class AccessLevel(str, Enum):
             if level.value == normalized:
                 return level
         raise ValueError(
-            f"MCP_ACCESS_LEVEL must be 'read', 'write', or 'full' "
+            f"MCP_ACCESS_LEVEL must be 'read', 'write', 'dangerous_write', or 'full' "
             f"(got '{value}')."
         )
 
@@ -83,12 +86,13 @@ class ToolAccess(str, Enum):
 _LEVEL_RANK: dict[AccessLevel, int] = {
     AccessLevel.READ: 0,
     AccessLevel.WRITE: 1,
-    AccessLevel.FULL: 2,
+    AccessLevel.DANGEROUS_WRITE: 2,
+    AccessLevel.FULL: 3,
 }
 _TOOL_RANK: dict[ToolAccess, int] = {
     ToolAccess.READ: 0,
     ToolAccess.WRITE: 1,
-    ToolAccess.DELETE: 2,
+    ToolAccess.DELETE: 3,
 }
 
 
@@ -116,6 +120,8 @@ _ACCESS_OVERRIDES: dict[str, ToolAccess] = {
     "delete_project_workflow": ToolAccess.DELETE,
     # Diagnostics tool — read-only, not in the capability map.
     "server_info": ToolAccess.READ,
+    # Runtime reload mutates local server behavior even though it does not call GitHub.
+    "reload_config": ToolAccess.WRITE,
 }
 
 
@@ -168,7 +174,9 @@ def is_exposed(tool_name: str, level: AccessLevel) -> bool:
     """Whether ``tool_name`` is exposed at server ``level``.
 
     A tool is exposed when its tier rank is at or below the level rank:
-    read exposes read-only tools; write adds write tools; full adds deletes.
+    read exposes read-only tools; write and dangerous_write expose write tools;
+    full adds deletes. dangerous_write itself is not a broader tool registry:
+    protected-publish tools check it dynamically for confirmation-gated paths.
     """
     return _TOOL_RANK[classify(tool_name)] <= _LEVEL_RANK[level]
 

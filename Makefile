@@ -84,7 +84,9 @@ typecheck: ## Run mypy on the hardened core/client boundary
 	@docker run --rm $(TEST_IMAGE) mypy --no-incremental --cache-dir=/dev/null \
 		clients/graphql_client.py clients/rest_client.py clients/resource_cache.py \
 		clients/gh_cli_client.py core/config.py core/http_auth.py core/observability.py \
-		core/context.py core/metrics.py core/circuit_breaker.py
+		core/context.py core/metrics.py core/circuit_breaker.py core/runtime_config.py \
+		core/audit.py services/publish_policy.py services/publish_operations.py \
+		tools/publishing.py tools/meta/runtime_config.py
 
 .PHONY: security
 security: ## Run Bandit and pip-audit in the test image

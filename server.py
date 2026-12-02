@@ -138,6 +138,8 @@ from tools.meta.tool_discovery import search_tools
 from tools.pull_requests.listing import PULL_REQUEST_LISTING_TOOLS
 from tools.pull_requests.reviews import PULL_REQUEST_REVIEW_TOOLS
 from tools.repository_content import REPOSITORY_CONTENT_TOOLS
+from tools.publishing import PUBLISHING_TOOLS
+from tools.meta.runtime_config import RUNTIME_CONFIG_TOOLS
 from tools.project_provisioning import (
     create_project,
     update_project,
@@ -338,6 +340,8 @@ _ALL_TOOLS.extend(QUALITY_TOOLS)
 # Repository contents (read files/folders, code search, governed commits) and
 # pull request listing/detail.
 _ALL_TOOLS.extend(REPOSITORY_CONTENT_TOOLS)
+_ALL_TOOLS.extend(PUBLISHING_TOOLS)
+_ALL_TOOLS.extend(RUNTIME_CONFIG_TOOLS)
 _ALL_TOOLS.extend(PULL_REQUEST_LISTING_TOOLS)
 _ALL_TOOLS.extend(PULL_REQUEST_REVIEW_TOOLS)
 

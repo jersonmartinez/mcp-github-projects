@@ -177,3 +177,63 @@ async def test_create_pull_request_cli_error() -> None:
 @pytest.fixture
 def anyio_backend() -> str:
     return "asyncio"
+
+
+@pytest.mark.anyio
+async def test_create_pull_request_reuses_existing_after_explicit_reconciliation() -> None:
+    """A 422 triggers one read-only reconciliation, not a blind create retry."""
+    existing = {
+        **PR_API_RESPONSE,
+        "number": 124,
+        "html_url": "https://github.com/jersonmartinez/mcp-github-projects/pull/124",
+        "title": "Existing PR",
+    }
+
+    async def run(args):
+        target = next((arg for arg in args if arg.startswith("repos/")), "")
+        if ".github/agent-policy.yaml" in target or "contents/AGENTS.md" in target or "contents/CONTRIBUTING.md" in target:
+            raise CLIError("gh command failed: HTTP 404 Not Found", 404, "HTTP 404 Not Found")
+        if "--method" in args:
+            raise CLIError("gh command failed", 1, "HTTP 422: Validation Failed")
+        return _cmd_result(json.dumps([existing]))
+
+    run_mock = AsyncMock(side_effect=run)
+    with patch("core.auth.resolve_token", new=AsyncMock(return_value="tok")), \
+            patch("clients.gh_cli_client.GHCLIClient.run", new=run_mock):
+        result = await create_pull_request(
+            CreatePullRequestInput(title="Replacement title", head="feat/existing", base="main")
+        )
+
+    assert result["ok"] is True
+    assert result["data"]["reused_existing"] is True
+    assert result["data"]["pr_number"] == 124
+    assert result["data"]["title"] == "Existing PR"
+    assert "No create mutation was retried" in result["data"]["message"]
+    mutation_attempts = [call.args[0] for call in run_mock.call_args_list if "--method" in call.args[0]]
+    assert len(mutation_attempts) == 1
+
+
+@pytest.mark.anyio
+async def test_create_pull_request_enforces_repository_branch_policy_before_mutation() -> None:
+    """An invalid head branch is rejected before POST /pulls is attempted."""
+    policy = "branch_prefixes:\n  - feat/\n"
+
+    async def run(args):
+        target = next((arg for arg in args if arg.startswith("repos/")), "")
+        if ".github/agent-policy.yaml" in target:
+            return _cmd_result(policy)
+        if "--method" in args:
+            raise AssertionError("POST /pulls must not be attempted")
+        raise CLIError("gh command failed: HTTP 404 Not Found", 404, "HTTP 404 Not Found")
+
+    run_mock = AsyncMock(side_effect=run)
+    with patch("core.auth.resolve_token", new=AsyncMock(return_value="tok")), \
+            patch("clients.gh_cli_client.GHCLIClient.run", new=run_mock):
+        result = await create_pull_request(
+            CreatePullRequestInput(title="Policy rejected", head="chatbot/policy-rejected", base="main")
+        )
+
+    assert result["ok"] is False
+    assert result["code"] == "branch_rejected_by_repository_policy"
+    assert result["effective_value"] == "chatbot/policy-rejected"
+    assert result["expected_value"] == ["feat/"]

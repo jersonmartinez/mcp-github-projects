@@ -34,7 +34,7 @@ async def server_info(params: ServerInfoInput) -> dict:
     """Return safe server metadata: access level, scope lock, write-policy fences, and target.
 
     The response includes:
-      - access_level: the effective MCP_ACCESS_LEVEL (read | write | full).
+      - access_level: the effective MCP_ACCESS_LEVEL (read | write | dangerous_write | full).
       - access_level_meaning: a one-line gloss of what it exposes.
       - tool_exposure: classified/exposed/hidden counts, including how many
         permanent-delete tools are hidden at this level.
@@ -53,6 +53,10 @@ async def server_info(params: ServerInfoInput) -> dict:
             AccessLevel.WRITE: (
                 "Read + write tools (create/update/close/archive); no "
                 "permanent-delete tools."
+            ),
+            AccessLevel.DANGEROUS_WRITE: (
+                "Write-level tool exposure plus protected publishing when each "
+                "operation is explicitly confirmed; no permanent-delete tools."
             ),
             AccessLevel.FULL: (
                 "All tools, including permanent-delete tools (each requires "

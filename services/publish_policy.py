@@ -1,0 +1,251 @@
+"""Repository-provided secure publishing policy discovery.
+
+The target repository may publish `.github/agent-policy.yaml` as machine-
+readable policy. This module is shared by pre-write validation and legacy
+branch creation so repository rules are enforced before any mutation.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import quote
+
+import yaml
+
+from clients.gh_cli_client import CLIError
+from core.factory import get_service_factory
+
+AGENT_POLICY_PATH = ".github/agent-policy.yaml"
+
+
+@dataclass(frozen=True)
+class RepositoryPolicy:
+    """Normalized repository-provided publishing policy."""
+
+    present: bool
+    source: str
+    branch_prefixes: tuple[str, ...] = ()
+    protected_patterns: tuple[str, ...] = ()
+    max_files_per_commit: int | None = None
+    max_commit_bytes: int | None = None
+    require_conventional_commits: bool = False
+    error: str = ""
+
+
+def safe_patterns(values: Any) -> tuple[str, ...]:
+    """Normalize a YAML list of protected path patterns."""
+    if not isinstance(values, list):
+        return ()
+    patterns: list[str] = []
+    for item in values:
+        if isinstance(item, str):
+            patterns.append(item.strip().lstrip("/"))
+        elif isinstance(item, dict) and isinstance(item.get("pattern"), str):
+            patterns.append(item["pattern"].strip().lstrip("/"))
+    return tuple(pattern for pattern in patterns if pattern)
+
+
+async def fetch_raw_file(repo: str, path: str, ref: str) -> str | None:
+    """Fetch one UTF-8 file, returning None when it does not exist."""
+    try:
+        result = await get_service_factory().gh().run(
+            [
+                "api",
+                "-H",
+                "Accept: application/vnd.github.raw+json",
+                f"repos/{repo}/contents/{quote(path, safe='/')}?ref={quote(ref, safe='')}",
+            ]
+        )
+        return result.stdout
+    except CLIError as exc:
+        text = f"{exc} {exc.stderr}".lower()
+        if exc.return_code in {1, 404} and ("404" in text or "not found" in text):
+            return None
+        raise
+
+
+async def load_agent_policy(repo: str, ref: str) -> RepositoryPolicy:
+    """Load and normalize `.github/agent-policy.yaml` when present."""
+    raw = await fetch_raw_file(repo, AGENT_POLICY_PATH, ref)
+    if raw is None:
+        return RepositoryPolicy(present=False, source=AGENT_POLICY_PATH)
+    try:
+        document = yaml.safe_load(raw) or {}
+    except yaml.YAMLError as exc:
+        return RepositoryPolicy(present=True, source=AGENT_POLICY_PATH, error=f"invalid YAML: {exc}")
+    if not isinstance(document, dict):
+        return RepositoryPolicy(present=True, source=AGENT_POLICY_PATH, error="policy document must be a mapping")
+
+    branch_values = document.get("branch_prefixes", document.get("allowed_branch_prefixes", []))
+    branch_prefixes = tuple(
+        value.strip()
+        for value in branch_values
+        if isinstance(value, str) and value.strip()
+    ) if isinstance(branch_values, list) else ()
+    commit_value = document.get("commit")
+    commit: dict[str, Any] = commit_value if isinstance(commit_value, dict) else {}
+
+    def _positive_int(key: str) -> int | None:
+        value = commit.get(key)
+        return int(value) if isinstance(value, int) and value > 0 else None
+
+    return RepositoryPolicy(
+        present=True,
+        source=AGENT_POLICY_PATH,
+        branch_prefixes=branch_prefixes,
+        protected_patterns=safe_patterns(document.get("protected_paths")),
+        max_files_per_commit=_positive_int("max_files_per_commit"),
+        max_commit_bytes=_positive_int("max_bytes"),
+        require_conventional_commits=bool(
+            commit.get("require_conventional_commits", document.get("require_conventional_commits", False))
+        ),
+    )
+
+
+_BRANCH_TOKEN_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
+# Heuristic documentation parsing is intentionally limited to common branch
+# types; custom repositories can state custom prefixes explicitly in
+# `.github/agent-policy.yaml` instead of relying on inference.
+_KNOWN_BRANCH_TOKENS = frozenset(
+    {
+        "feat", "fix", "docs", "chore", "refactor", "test", "ci", "perf",
+        "build", "revert", "style", "hotfix", "release", "deps", "security",
+    }
+)
+
+
+def _documented_prefixes(raw: str) -> set[str]:
+    """Extract branch type prefixes from contributor/agent instructions.
+
+    Projects document the same convention in two common forms: exact slashed
+    prefixes (``feat/``) and lists of bare Conventional Commit types (``feat``,
+    ``fix``, ...). Bare tokens are accepted only when the surrounding text is
+    explicitly about branch naming, avoiding unrelated commit-message examples.
+    """
+    found = {
+        match.lower()
+        for match in re.findall(r"`([a-z][a-z0-9-]*/)`", raw, flags=re.IGNORECASE)
+        if "/" in match and match[:-1].lower() in _KNOWN_BRANCH_TOKENS
+    }
+    for match in re.finditer(r"`([A-Za-z][A-Za-z0-9-]{1,30})`", raw):
+        token = match.group(1).lower()
+        if not _BRANCH_TOKEN_RE.fullmatch(token) or token not in _KNOWN_BRANCH_TOKENS:
+            continue
+        context = raw[max(0, match.start() - 260) : match.end() + 260].lower()
+        if "branch" in context and ("prefix" in context or "naming" in context or "one of" in context):
+            found.add(f"{token}/")
+    return found
+
+
+def _workflow_prefixes(raw: str) -> set[str]:
+    """Extract branch prefixes enforced by common workflow validators."""
+    found: set[str] = set()
+    for match in re.finditer(r"\^\(([^()]+)\)/", raw):
+        for token in match.group(1).split("|"):
+            token = token.strip().lower()
+            if _BRANCH_TOKEN_RE.fullmatch(token):
+                found.add(f"{token}/")
+    starts_with = re.compile(
+        r"startsWith\(\s*(?:github\.head_ref|github\.event\.pull_request\.head\.ref)\s*,\s*['\"]([a-z][a-z0-9-]*/)['\"]",
+        flags=re.IGNORECASE,
+    )
+    found.update(match.group(1).lower() for match in starts_with.finditer(raw))
+    return found
+
+
+async def _workflow_validator_prefixes(repo: str, ref: str) -> tuple[tuple[str, ...], str]:
+    """Inspect workflow YAML for branch-name validators when available."""
+    try:
+        result = await get_service_factory().gh().run(
+            ["api", f"repos/{repo}/contents/.github/workflows?ref={quote(ref, safe='')}"]
+        )
+    except CLIError as exc:
+        text = f"{exc} {exc.stderr}".lower()
+        if exc.return_code in {1, 404} and ("404" in text or "not found" in text):
+            return (), ""
+        raise
+    try:
+        listing = json.loads(result.stdout) if result.stdout.strip() else []
+    except json.JSONDecodeError:
+        return (), ""
+    if not isinstance(listing, list):
+        return (), ""
+    paths = [
+        str(item.get("path"))
+        for item in listing
+        if isinstance(item, dict)
+        and item.get("type") == "file"
+        and str(item.get("path", "")).endswith((".yml", ".yaml"))
+    ][:40]
+    prefixes: set[str] = set()
+    sources: list[str] = []
+    for path in paths:
+        raw = await fetch_raw_file(repo, path, ref)
+        if raw is None:
+            continue
+        found = _workflow_prefixes(raw)
+        if found:
+            prefixes.update(found)
+            sources.append(path)
+    return tuple(sorted(prefixes)), "+".join(sources)
+
+
+async def infer_documented_branch_prefixes(repo: str, ref: str) -> tuple[tuple[str, ...], str, bool]:
+    """Infer branch prefixes from agent/contributor docs and workflow validators.
+
+    Explicit `.github/agent-policy.yaml` remains authoritative. Without it,
+    documentation and CI validators are both inspected because either may be
+    the rule that rejects a branch. When both are present, their intersection
+    is used: it is the subset accepted by humans and automation alike.
+    """
+    doc_prefixes: set[str] = set()
+    doc_sources: list[str] = []
+    for path in ("AGENTS.md", "CONTRIBUTING.md"):
+        raw = await fetch_raw_file(repo, path, ref)
+        if raw is None:
+            continue
+        found = _documented_prefixes(raw)
+        if found:
+            doc_prefixes.update(found)
+            doc_sources.append(path)
+
+    workflow_prefixes, workflow_source = await _workflow_validator_prefixes(repo, ref)
+    workflow_set = set(workflow_prefixes)
+    conflicting = False
+    if doc_prefixes and workflow_set:
+        prefixes = doc_prefixes & workflow_set
+        conflicting = not prefixes
+    else:
+        prefixes = doc_prefixes or workflow_set
+    sources = [*doc_sources, *([workflow_source] if workflow_source else [])]
+    return tuple(sorted(prefixes)), "+".join(source for source in sources if source), conflicting
+
+
+async def effective_branch_prefixes(repo: str, ref: str) -> tuple[RepositoryPolicy, tuple[str, ...], str, bool]:
+    """Return explicit repository policy prefixes or documented fallbacks.
+
+    The policy object is always returned so callers can surface YAML errors.
+    When no explicit prefixes exist, conventional prefixes documented in
+    AGENTS.md/CONTRIBUTING.md and workflow validators are returned with their
+    source. The boolean is true when both sources exist but have no overlap;
+    callers must fail closed because no branch can satisfy both rules.
+    """
+    policy = await load_agent_policy(repo, ref)
+    if policy.error or policy.branch_prefixes:
+        return policy, policy.branch_prefixes, policy.source, False
+    inferred, source, conflicting = await infer_documented_branch_prefixes(repo, ref)
+    return policy, inferred, source or policy.source, conflicting
+
+
+__all__ = [
+    "AGENT_POLICY_PATH",
+    "RepositoryPolicy",
+    "fetch_raw_file",
+    "infer_documented_branch_prefixes",
+    "load_agent_policy",
+    "effective_branch_prefixes",
+    "safe_patterns",
+]

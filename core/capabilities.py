@@ -32,6 +32,8 @@ class Capability(str, Enum):
     ACTIONS_WRITE = "actions.write"
     CONTENTS_READ = "contents.read"
     CONTENTS_WRITE = "contents.write"
+    SERVER_READ = "server.read"
+    SERVER_WRITE = "server.write"
 
 
 # Shorthand aliases for readability
@@ -51,6 +53,8 @@ AR = Capability.ACTIONS_READ
 AW = Capability.ACTIONS_WRITE
 CTR = Capability.CONTENTS_READ
 CTW = Capability.CONTENTS_WRITE
+SR = Capability.SERVER_READ
+SW = Capability.SERVER_WRITE
 
 # ---------------------------------------------------------------------------
 # Tool → Required Capabilities mapping
@@ -237,6 +241,16 @@ TOOL_CAPABILITIES: dict[str, FrozenSet[Capability]] = {
     # --- Governed commits (branch + path fenced) ---
     "create_branch": frozenset({CTW}),
     "commit_files": frozenset({CTW}),
+    "validate_publish_plan": frozenset({CTR, PRR}),
+    "preview_patch": frozenset({CTR}),
+    "commit_patch": frozenset({CTW}),
+    "recover_publish_operation": frozenset({CTR, CTW}),
+
+    # --- Runtime control plane and diagnostics ---
+    "get_runtime_config": frozenset({SR}),
+    "reload_config": frozenset({SW}),
+    "diagnose_setup": frozenset({SR}),
+    "get_capabilities": frozenset({SR}),
 
     # --- Permanent delete (issue #34) — exposed only at MCP_ACCESS_LEVEL=full ---
     "delete_project_item": frozenset({PW}),
@@ -298,11 +312,11 @@ TOOL_CAPABILITIES: dict[str, FrozenSet[Capability]] = {
 # ---------------------------------------------------------------------------
 
 PROFILES: dict[str, FrozenSet[Capability]] = {
-    "read_only": frozenset({IR, CR, PR, PLR, LR, PRR, AR, CTR}),
-    "commenter": frozenset({IR, CR, CW}),
-    "developer": frozenset({IR, IW, CR, CW, PR, PW, PLR, LR, PRR, PRW, AR, CTR, CTW}),
-    "devops": frozenset({IR, IW, CR, CW, PR, PLR, LR, PRR, PRW, AR, AW, CTR, CTW}),
-    "project_manager": frozenset({IR, IW, CR, CW, PR, PW, PLR, PLW, LR, LW, PRR, AR, CTR}),
+    "read_only": frozenset({IR, CR, PR, PLR, LR, PRR, AR, CTR, SR}),
+    "commenter": frozenset({IR, CR, CW, SR}),
+    "developer": frozenset({IR, IW, CR, CW, PR, PW, PLR, LR, PRR, PRW, AR, CTR, CTW, SR, SW}),
+    "devops": frozenset({IR, IW, CR, CW, PR, PLR, LR, PRR, PRW, AR, AW, CTR, CTW, SR, SW}),
+    "project_manager": frozenset({IR, IW, CR, CW, PR, PW, PLR, PLW, LR, LW, PRR, AR, CTR, SR}),
     "full": frozenset(Capability),
 }
 

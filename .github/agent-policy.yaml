@@ -1,0 +1,16 @@
+---
+# Repository publishing policy consumed by the MCP secure publishing tools.
+# This file is descriptive policy data; it does not grant permissions by itself.
+branch_prefixes:
+  - feat/
+  - fix/
+  - docs/
+  - chore/
+  - refactor/
+protected_paths:
+  - .github/workflows/**
+  - .github/agent-policy.yaml
+commit:
+  max_files_per_commit: 50
+  max_bytes: 1000000
+  require_conventional_commits: true

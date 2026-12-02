@@ -272,7 +272,7 @@ Takes no parameters.
 
 | Field | Description |
 |-------|-------------|
-| `access_level` | Effective `MCP_ACCESS_LEVEL` (`read` / `write` / `full`) |
+| `access_level` | Effective `MCP_ACCESS_LEVEL` (`read` / `write` / `dangerous_write` / `full`) |
 | `access_level_meaning` | One-line gloss of what the level exposes |
 | `tool_exposure` | `classified_total`, `exposed`, `hidden`, `hidden_delete_tools` |
 | `exposed_tools` | Names of every tool registered at this level |
@@ -546,6 +546,35 @@ created; per-row outcomes are returned.
 All repository-scoped CI tools accept optional `owner`/`repo` overrides subject
 to the configured scope lock.
 
+## Runtime control plane and secure publishing
+
+These tools implement the validate → preview → apply → reconcile publication
+flow. They never return credentials, patch contents, or file contents in
+operation/audit metadata.
+
+| Tool | Required parameters | Important optional parameters | Behavior |
+|---|---|---|---|
+| `get_runtime_config` | — | — | Returns redacted effective config, fingerprint, source metadata and drift |
+| `reload_config` | — | `acknowledge_restart_required` | Hot-applies safe file keys; reports env-shadowed and restart-required keys |
+| `diagnose_setup` | — | — | Structured token/repository/project/config/version/capability health report |
+| `get_capabilities` | — | — | Server version, logical permission levels, features and write policy |
+| `validate_publish_plan` | `branch` | `base_branch`, `operation_type`, `paths`, `files`, `deletions`, `patch`, `message`, `operation_id`, confirmations | Returns `can_publish`, `blockers`, `warnings`, `required_confirmations`, `commit_plan` before writing |
+| `preview_patch` | `branch`, `patch` | `expected_head_sha` | Applies hunks in memory and reports per-file success/hashes without writes |
+| `commit_patch` | `branch`, `message`, `patch`, `expected_head_sha` | `base_branch`, `operation_id`, `create_branch_if_missing`, confirmations, grouping limit | Applies a unified diff as one or more optimistic commits; idempotent by operation id |
+| `recover_publish_operation` | `operation_id` | `patch`, `resume`, confirmations | Verifies remote final state by hash and optionally resumes an incomplete operation |
+
+Protected-path confirmations are explicit booleans: `confirm_protected` means
+the caller reviewed the protected path list; `confirm_dangerous` means the
+caller accepts a dangerous write under the dangerous-write access level. They
+are never inferred from file type hints such as `includes_workflows`.
+
+`.github/agent-policy.yaml` in the target repository can define
+`branch_prefixes`, `protected_paths`, and `commit.max_files_per_commit`,
+`commit.max_bytes`, `commit.require_conventional_commits`. Explicit policy is
+enforced; when no explicit policy exists, branch-prefix conventions documented in
+repository contributor/agent instructions are intersected with branch-name validators
+discovered in `.github/workflows/*.yml|yaml` and enforced as a fail-safe.
+
 ## Global Configuration
 
 These values apply across all tools and are configured at the server level.
@@ -555,10 +584,18 @@ These values apply across all tools and are configured at the server level.
 | Organization | (configured) | GitHub owner (org or user) from GH_PROJECT_ORG_NAME |
 | Repository | (configured) | Repository from GH_PROJECT_REPO_NAME |
 | Project number | (configured) | GitHub Project V2 number from GH_PROJECT_PROJECT_NUMBER |
-| Access level | `write` (`read`/`write`/`full`) | Which tools are exposed, from **`MCP_ACCESS_LEVEL`** (MCP_-prefixed). `read` = read-only tools; `write` = + create/update/close/archive; `full` = + permanent-delete tools (each needs `confirm:true`) |
+| Access level | `write` (`read`/`write`/`dangerous_write`/`full`) | Which tools are exposed, from **`MCP_ACCESS_LEVEL`** (MCP_-prefixed). `read` = read-only tools; `write` = + create/update/close/archive; `dangerous_write` = write-level tools plus authorization for confirmed protected publishing; `full` = + permanent-delete tools (each needs `confirm:true`) |
 | Tool profile | `full` (`full`/`developer`/`devops`/`project_manager`/`read_only`/`commenter`) | From **`MCP_TOOL_PROFILE`**. Narrows the visible catalog by role/capability. It can only reduce what `MCP_ACCESS_LEVEL` permits; it never grants additional writes or deletes |
 | Scope lock | `false` | From `GH_PROJECT_SCOPE_LOCK`. When `true`, every tool is confined to the configured org/repo/project; foreign targets are refused with a typed error before any mutation |
 | Startup auth validation | `true` | From `GH_PROJECT_VALIDATE_AUTH_ON_STARTUP`; validates env credentials before accepting stdio MCP traffic. Disable only for controlled fast-start deployments |
+| Runtime config source | `.env` | From `GH_PROJECT_CONFIG_FILE`; inspected for drift and hot reload. Process-bound keys still require restart |
+| Publish file grouping | `50` files | From `GH_PROJECT_PUBLISH_MAX_FILES_PER_COMMIT`; repository policy can lower it |
+| Publish byte grouping | `1,000,000` bytes | From `GH_PROJECT_PUBLISH_MAX_COMMIT_BYTES`; repository policy can lower it |
+| Publish operations directory | cache namespace | From `GH_PROJECT_PUBLISH_OPERATIONS_DIR`; recovery/audit metadata contains no contents or secrets |
+| Protected write globs | `.github/workflows/**` | From `GH_PROJECT_PROTECTED_WRITE_PATHS`; comma-separated repository-relative globs requiring explicit confirmation |
+| Workflow confirmation gate | `false` | From `GH_PROJECT_ALLOW_WORKFLOW_WRITE_WITH_CONFIRMATION`; opt-in for workflow paths outside exact allowlists |
+| Protected confirmation required | `true` | From `GH_PROJECT_REQUIRE_PROTECTED_WRITE_CONFIRMATION` |
+| Publish audit | `true` | From `GH_PROJECT_PUBLISH_AUDIT_ENABLED`; writes metadata-only local audit events |
 | Timeout | `30s` (1–120s) | Maximum time for a single API request before timeout error |
 | Retry attempts | `1` (0–5) | Read timeouts only; mutations are never retried |
 | Retry delay | `2.0s` (0–60s) | Initial delay before exponential read retry |

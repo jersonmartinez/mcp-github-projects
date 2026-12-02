@@ -13,6 +13,7 @@ import logging
 import re
 from datetime import date
 from typing import Literal, Optional
+from urllib.parse import quote
 
 from pydantic import BaseModel, Field
 
@@ -24,6 +25,7 @@ from models.responses import ToolSuccess
 from core.factory import get_service_factory
 from core.project_scope import project_context
 from services.field_defaults import compute_defaults
+from services.publish_policy import effective_branch_prefixes
 
 logger = logging.getLogger(__name__)
 
@@ -263,6 +265,22 @@ def _validate_pull_request_response(payload: object, *, operation: str) -> dict:
             f"missing {', '.join(missing)}"
         )
     return payload
+
+
+async def _find_open_pull_request(gh_client, repo: str, head: str, base: str) -> dict | None:
+    """Reconcile an existing open PR for a head/base pair without retrying creation."""
+    owner = repo.split("/", 1)[0]
+    head_selector = head if ":" in head else f"{owner}:{head}"
+    result = await gh_client.run(
+        [
+            "api",
+            f"repos/{repo}/pulls?state=open&head={quote(head_selector, safe='')}&base={quote(base, safe='')}&per_page=1",
+        ]
+    )
+    payload = json.loads(result.stdout) if result.stdout.strip() else []
+    if isinstance(payload, list) and payload and isinstance(payload[0], dict):
+        return _validate_pull_request_response(payload[0], operation="reconciling")
+    return None
 
 
 async def get_project_stats() -> dict:
@@ -730,6 +748,49 @@ async def create_pull_request(params: CreatePullRequestInput) -> dict:
         repo = resolve_repository_target(params.repository, owner=params.owner, repo=params.repo)
         gh_client = get_service_factory().gh()
 
+        # A pull request is publication even when the branch already exists.
+        # Enforce machine-readable repository branch policy before the mutation;
+        # documented conventions are the fail-safe when no policy file exists.
+        # The MCP branch fence itself remains enforced by create_branch and the
+        # patch publisher so existing cross-repository PR workflows are not
+        # unintentionally narrowed here.
+        head_branch = params.head.split(":", 1)[1] if ":" in params.head else params.head
+        policy, repository_prefixes, policy_source, inferred_conflicting = await effective_branch_prefixes(repo, params.base)
+        if policy.error:
+            return build_error_response(
+                error_type="validation",
+                message=f"{policy.source} could not be parsed: {policy.error}",
+                suggestion="Fix the repository policy YAML before opening pull requests.",
+                code="invalid_repository_agent_policy",
+                remediation="Fix the repository policy YAML before opening pull requests.",
+            )
+        if inferred_conflicting:
+            return build_error_response(
+                error_type="validation",
+                message=(
+                    "Repository documentation and workflow branch-name validators do not share any "
+                    f"allowed branch prefix (sources: {policy_source})."
+                ),
+                suggestion="Add an explicit .github/agent-policy.yaml or align the documentation and CI validator before opening pull requests.",
+                code="conflicting_repository_branch_policy",
+                remediation="Resolve the repository policy contradiction before publishing; no pull request mutation was attempted.",
+                details={"policy_source": policy_source},
+            )
+        if repository_prefixes and not any(head_branch.startswith(prefix) for prefix in repository_prefixes):
+            return build_error_response(
+                error_type="validation",
+                message=(
+                    f"Pull-request head branch '{head_branch}' does not match repository branch prefixes "
+                    f"{list(repository_prefixes)} from {policy_source}."
+                ),
+                suggestion="Rename the branch or update the repository policy before opening the pull request.",
+                code="branch_rejected_by_repository_policy",
+                remediation="Rename the branch to satisfy repository policy; do not create a pull request automation is expected to reject.",
+                effective_value=head_branch,
+                expected_value=list(repository_prefixes),
+                details={"policy_source": policy_source},
+            )
+
         api_args = [
             "api",
             "--method", "POST",
@@ -742,23 +803,47 @@ async def create_pull_request(params: CreatePullRequestInput) -> dict:
         if params.body:
             api_args.extend(["-f", f"body={params.body}"])
 
-        create_result = await gh_client.run(api_args)
-        pr_data = _validate_pull_request_response(
-            json.loads(create_result.stdout), operation="creating"
-        )
+        reused_existing = False
+        try:
+            create_result = await gh_client.run(api_args)
+            pr_data = _validate_pull_request_response(
+                json.loads(create_result.stdout), operation="creating"
+            )
+        except CLIError as exc:
+            error_text = exc.stderr.strip().lower()
+            if "422" not in error_text and "validation failed" not in error_text:
+                raise
+            try:
+                existing = await _find_open_pull_request(gh_client, repo, params.head, params.base)
+            except Exception:
+                logger.warning("Could not reconcile possible existing PR after creation validation failure", exc_info=True)
+                existing = None
+            if existing is None:
+                raise
+            pr_data = existing
+            reused_existing = True
+
         pr_number = pr_data["number"]
         pr_url = pr_data["html_url"]
 
         data: dict = {
             "pr_number": pr_number,
             "pr_url": pr_url,
-            "title": params.title,
+            "title": pr_data.get("title") if reused_existing else params.title,
             "head": params.head,
             "base": params.base,
-            "draft": params.draft,
+            "draft": pr_data.get("draft", params.draft),
             "state": pr_data.get("state", "open"),
-            "message": f"PR #{pr_number} created: {pr_url}",
+            "reused_existing": reused_existing,
+            "message": (
+                f"Existing PR #{pr_number} reused: {pr_url}. No create mutation was retried; "
+                "use update_pull_request for intentional content/metadata changes."
+                if reused_existing
+                else f"PR #{pr_number} created: {pr_url}"
+            ),
         }
+        if reused_existing:
+            return ToolSuccess(data=data).model_dump()
 
         if params.link_to_issue is not None:
             link_result = await link_pull_request(

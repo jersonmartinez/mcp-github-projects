@@ -210,6 +210,21 @@ async def test_create_branch_refuses_default_and_unlisted_names(name: str) -> No
 
 
 @pytest.mark.anyio
+async def test_create_branch_enforces_repository_agent_policy_before_mutation() -> None:
+    policy = "branch_prefixes:\n  - feat/\n"
+    gh = FakeGH({
+        **REPO_META,
+        f"{REPO}/contents/.github/agent-policy.yaml": policy,
+        f"{REPO}/git/ref/heads/main": {"object": {"sha": "a" * 40}},
+    })
+    with use_service_factory(gh_client=gh):
+        result = await create_branch(CreateBranchInput(name="chatbot/policy-rejected"))
+    assert result["ok"] is False
+    assert "repository branch prefixes" in result["message"]
+    assert not any("--method" in call for call in gh.calls)
+
+
+@pytest.mark.anyio
 async def test_create_branch_from_default_branch_head() -> None:
     gh = FakeGH({**REPO_META, f"{REPO}/git/ref/heads/main": {"object": {"sha": "a" * 40}}, f"{REPO}/git/refs": {"object": {"sha": "a" * 40}}})
     with use_service_factory(gh_client=gh):
@@ -511,3 +526,32 @@ def test_instructions_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
         get_settings()
     os.environ.pop("MCP_SERVER_INSTRUCTIONS", None)
     get_settings.cache_clear()
+
+
+@pytest.mark.anyio
+async def test_create_branch_reuses_existing_after_explicit_reconciliation() -> None:
+    from clients.gh_cli_client import CLIError
+
+    class ExistingBranchGH(FakeGH):
+        def __init__(self, routes):
+            super().__init__(routes)
+            self.mutation_attempts = []
+
+        async def run(self, args: list[str]) -> CommandResult:
+            if "--method" in args and any("git/refs" in arg for arg in args):
+                self.mutation_attempts.append(args)
+                raise CLIError("gh command failed", 1, "HTTP 422: Reference already exists")
+            return await super().run(args)
+
+    existing_sha = "e" * 40
+    gh = ExistingBranchGH({
+        **REPO_META,
+        f"{REPO}/git/ref/heads/main": {"object": {"sha": "a" * 40}},
+        f"{REPO}/git/ref/heads/chatbot/existing": {"object": {"sha": existing_sha}},
+    })
+    with use_service_factory(gh_client=gh):
+        result = await create_branch(CreateBranchInput(name="chatbot/existing"))
+    assert result["ok"] is True
+    assert result["data"]["reused_existing"] is True
+    assert result["data"]["sha"] == existing_sha
+    assert len(gh.mutation_attempts) == 1

@@ -448,17 +448,36 @@ of its own) in the `mcpServers` entry.
 | `GH_PROJECT_WRITE_PATH_PREFIXES` | unset (any) | Path prefixes `commit_files` may touch; paths under `.github/` are denied unless separately allowlisted |
 | `GH_PROJECT_ALLOWED_GITHUB_WORKFLOW_PATHS` | unset (deny all) | Exact `.github/workflows/*.yml` or `.yaml` paths `commit_files` may touch; non-workflow `.github/` paths require the separate config allowlist |
 | `GH_PROJECT_ALLOWED_GITHUB_CONFIG_PATHS` | unset (deny all) | Exact non-workflow `.github/` paths `commit_files` may touch; `.github/workflows/` stays governed by its separate allowlist |
+| `GH_PROJECT_CONFIG_FILE` | `.env` | Dotenv source inspected by `get_runtime_config`, drift detection and `reload_config` |
+| `GH_PROJECT_PUBLISH_MAX_FILES_PER_COMMIT` | `50` | Maximum files in one `commit_patch` group before automatic splitting |
+| `GH_PROJECT_PUBLISH_MAX_COMMIT_BYTES` | `1000000` | Maximum UTF-8 payload bytes in one publish commit |
+| `GH_PROJECT_PUBLISH_OPERATIONS_DIR` | cache namespace | Directory for secret-free publish recovery and audit records |
+| `GH_PROJECT_PROTECTED_WRITE_PATHS` | `.github/workflows/**` | Comma-separated globs requiring protected/dangerous confirmation |
+| `GH_PROJECT_ALLOW_WORKFLOW_WRITE_WITH_CONFIRMATION` | `false` | Opt-in gate for workflow writes outside exact workflow allowlists |
+| `GH_PROJECT_REQUIRE_PROTECTED_WRITE_CONFIRMATION` | `true` | Require `confirm_protected` / `confirm_dangerous` for protected publish paths |
+| `GH_PROJECT_PUBLISH_AUDIT_ENABLED` | `true` | Persist metadata-only audit records for protected publish operations |
 
 Call the read-only `server_info` tool to inspect the effective branch and path
 fences before a governed commit. If a workflow file is rejected, add only its
 exact repository-relative path to `GH_PROJECT_ALLOWED_GITHUB_WORKFLOW_PATHS`
 in the MCP server's deployment configuration; if path prefixes are also
-configured, they must permit that path too. Restart/recreate the MCP server
-after changing environment configuration. `server_info` reports policy but
+configured, they must permit that path too. `server_info` reports policy but
+cannot change it or bypass `commit_files` validation.
+
 For non-workflow repository settings such as `.github/dependabot.yaml`, use
 `GH_PROJECT_ALLOWED_GITHUB_CONFIG_PATHS` with exact file paths. It defaults to
 empty and never grants access to `.github/workflows/`.
-cannot change it or bypass `commit_files` validation.
+
+Runtime configuration can now be inspected without restarting: call
+`get_runtime_config` for redacted effective values and file drift, then call
+`reload_config` to hot-apply safe call-time keys. Transport, authentication,
+middleware, logging, access-level, tool-profile and registry changes still
+require restarting/recreating the MCP server; the reload response names those
+keys instead of silently applying them. When restart-required drift exists,
+hot-safe changes are withheld until `acknowledge_restart_required=true` makes
+the partial apply explicit. If a process environment variable shadows the file
+value, update the deployment environment rather than editing only the file.
+See [SECURE_PUBLISHING.md](SECURE_PUBLISHING.md).
 
 The repository's documentation is readable with `list_repository_directory`,
 `get_repository_file` and `search_repository_code`; pull requests with

@@ -856,6 +856,61 @@ bypass. A successful response includes the merge commit SHA.
 
 ---
 
+## 🛡️ Secure agent publishing
+
+The preferred autonomous-agent publication flow is validate → preview → apply →
+reconcile. It is additive to the compatibility flow `create_branch` →
+`commit_files` → `create_pull_request`.
+
+1. `diagnose_setup` verifies token presence, repository/project reachability,
+   version, access level, configuration drift, and capabilities.
+2. `get_runtime_config` returns effective non-secret configuration and reports
+   whether the file on disk differs from the running process.
+3. `reload_config` hot-applies safe call-time keys and names keys that are
+   environment-shadowed or require restart.
+4. `validate_publish_plan` checks MCP branch/path fences, repository
+   `.github/agent-policy.yaml`, base/branch state, token-reported push access,
+   overwrite risk, protected paths, and commit grouping before any write.
+5. `preview_patch` verifies that a unified diff applies cleanly without
+   writing.
+6. `commit_patch` applies the patch through optimistic `expectedHeadOid`
+   commits, splits oversized plans into multiple commits, and records an
+   idempotent `operation_id`.
+7. `recover_publish_operation` reconciles unknown or partial operations before
+   any retry. Mutation failures are never blindly retried.
+
+Minimal example:
+
+```json
+{
+  "base_branch": "main",
+  "branch": "feat/update-agent-docs",
+  "operation_type": "commit_patch",
+  "patch": "diff --git a/docs/a.md b/docs/a.md\n--- a/docs/a.md\n+++ b/docs/a.md\n@@ -1 +1 @@\n-old\n+new\n",
+  "message": "docs: update agent guide"
+}
+```
+
+Protected paths such as `.github/workflows/**` require configuration opt-in,
+`confirm_protected=true`, `confirm_dangerous=true`, and dangerous-write access.
+`MCP_ACCESS_LEVEL=dangerous_write` enables confirmation-gated protected
+publishing without exposing permanent-delete tools; those remain exclusive to
+the backwards-compatible `full` level and independently require `confirm=true`.
+
+Before opening a pull request, `create_pull_request` also enforces explicit
+repository branch policy (or the intersection of documented conventions and workflow
+branch-name validators when no machine-readable policy exists). When a create-PR call fails because a PR
+already exists, the server performs a read-only reconciliation and returns
+`reused_existing: true` for the matching open PR instead of blindly retrying
+creation. It does not silently overwrite that PR's title or body; use
+`update_pull_request` for intentional changes.
+
+The complete security model, repository policy schema, recovery protocol,
+configuration reference, and structured error examples are in
+[SECURE_PUBLISHING.md](SECURE_PUBLISHING.md).
+
+---
+
 ## 🔐 Access control & diagnostics
 
 Two server-side switches govern the whole surface (set in the environment /

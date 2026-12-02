@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 🚀 Features
+
+- Add a secure agent publishing control plane: `get_runtime_config`, `reload_config`, `diagnose_setup`, `get_capabilities`, `validate_publish_plan`, `preview_patch`, `commit_patch`, and `recover_publish_operation`.
+- Support hot reload for safe call-time configuration keys while reporting environment-shadowed and restart-required keys explicitly.
+- Enforce pre-write publication validation against MCP write fences and optional repository `.github/agent-policy.yaml` policies, including branch-prefix intersections, workflow-validator inference, protected paths, commit grouping, overwrite risk, and token-reported write permission.
+- Add optimistic patch publication with deterministic multi-commit grouping, idempotent operation IDs, persistent recovery metadata, hash-based reconciliation, and explicit resume.
+- Add configurable protected-path governance for `.github/workflows/**` with explicit protected/dangerous confirmations and metadata-only audit records.
+- Accept `MCP_ACCESS_LEVEL=dangerous_write` as a least-privilege level for confirmation-gated protected publishing without exposing permanent-delete tools.
+- Add `server.read` and `server.write` capabilities for runtime inspection and controlled configuration reload.
+- Reuse an existing branch or open pull request after explicit read-only reconciliation when creation fails because it already exists; no create mutation is blindly retried, and an existing PR title/body is not silently overwritten.
+
+### ⚠️ Breaking changes
+
+- No API/schema breaking changes. Existing tools and environment variables remain supported. Runtime validation is intentionally stricter in one security case: `create_branch` and `create_pull_request` now refuse branch names rejected by an explicit repository `.github/agent-policy.yaml` (or the intersection of clearly documented conventions and workflow branch-name validators when no machine-readable policy exists) before creating the branch or pull request. The PR-create reuse behavior changes a validation failure into a successful reconciliation response only when a matching open PR is found.
+
+### 📚 Documentation
+
+- Document the secure publishing architecture, repository agent-policy schema, configuration, recovery protocol, troubleshooting, and structured error examples in `docs/SECURE_PUBLISHING.md`.
+
 ## [1.10.1] - 2026-12-01
 
 ### 🐛 Bug Fixes
