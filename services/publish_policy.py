@@ -170,6 +170,18 @@ def _documented_prefixes(raw: str) -> set[str]:
         context = raw[max(0, match.start() - 260) : match.end() + 260].lower()
         if "branch" in context and ("prefix" in context or "naming" in context or "one of" in context):
             found.add(f"{token}/")
+    for match in re.finditer(
+        r"`([A-Za-z][A-Za-z0-9-]*(?:\|[A-Za-z][A-Za-z0-9-]*)+)`",
+        raw,
+    ):
+        context = raw[max(0, match.start() - 260) : match.end() + 260].lower()
+        if "branch" not in context or not any(
+            marker in context for marker in ("prefix", "naming", "one of")
+        ):
+            continue
+        for token in match.group(1).lower().split("|"):
+            if _BRANCH_TOKEN_RE.fullmatch(token) and token in _KNOWN_BRANCH_TOKENS:
+                found.add(f"{token}/")
     return found
 
 

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Parse pipe-separated branch-type lists in agent guidance so documentation/workflow policy intersections do not omit valid types such as `feat/`.
+
 ## [1.11.2] - 2026-12-02
 
 ### 🐛 Bug Fixes
