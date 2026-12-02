@@ -361,7 +361,7 @@ Bulk tools bounded concurrency defaults to `GH_PROJECT_MAX_CONCURRENT_REQUESTS=5
 
 ## Stable labels, milestones or workflow definitions look stale
 
-These resource lists use a short process-local cache (`GH_PROJECT_RESOURCE_CACHE_TTL_SECONDS`, default 300s) because they change rarely and are read frequently. MCP mutation tools invalidate the affected resource kind immediately. External changes made directly in GitHub become visible after the TTL; set the TTL to `0` to disable the cache.
+These resource lists use a short process-local cache (`GH_PROJECT_RESOURCE_CACHE_TTL_SECONDS`, default 300s) because they change rarely and are read frequently. MCP mutation tools invalidate the affected resource kind immediately. External changes made directly in GitHub become visible after the TTL; set the TTL to `0` to disable the cache. The cache is also bounded (`GH_PROJECT_RESOURCE_CACHE_MAX_ENTRIES`, default 256), and credential-scoped HTTP client pools have separate size/idle-TTL bounds, so multi-user HTTP deployments do not retain unbounded per-token resources.
 
 ## Startup takes several seconds
 

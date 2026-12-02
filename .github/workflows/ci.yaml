@@ -1,7 +1,9 @@
+---
 # CI
 # Main continuous-integration pipeline for the GitHub Project MCP server.
-# Builds the Docker image once, then runs syntax, tests, tool-count regression,
-# and secret scanning against it.
+# Builds/scans the production image once and builds the validation image once,
+# then runs syntax, tests, tool-count regression, lint, types, dependency
+# security, and secret scanning without repeatedly transferring image artifacts.
 name: CI
 run-name: 'CI — ${{ github.ref_name }}'
 
@@ -20,11 +22,12 @@ concurrency:
 
 env:
   IMAGE: github-project-mcp:ci
+  TEST_IMAGE: github-project-mcp:test
   DOCKER_BUILDKIT: '1'
 
 jobs:
   build:
-    name: Docker Build
+    name: Docker Build and Image Scan
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -32,89 +35,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Build image
+      - name: Build production image
         run: docker build -t "$IMAGE" .
-      - name: Export image artifact
-        run: docker save "$IMAGE" | gzip > image.tar.gz
-      - name: Upload image artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: mcp-image
-          path: image.tar.gz
-          retention-days: 1
-
-  syntax:
-    name: Python Syntax
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Download image artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: mcp-image
-      - name: Load image
-        run: docker load < image.tar.gz
-      - name: Check Python syntax
-        run: docker run --rm "$IMAGE" python3 scripts/check_syntax.py
-
-  test:
-    name: Tests
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Build test image
-        run: docker build --build-arg INSTALL_TEST_DEPS=true -t github-project-mcp:test .
-      - name: Run unit and contract tests
-        run: docker run --rm github-project-mcp:test python3 -m pytest tests/ -v --tb=short
-
-  quality:
-    name: Lint, Types and Dependency Security
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Build test image
-        run: docker build --build-arg INSTALL_TEST_DEPS=true -t github-project-mcp:test .
-      - name: Run Ruff correctness lint
-        run: docker run --rm github-project-mcp:test ruff check --no-cache .
-      - name: Type-check hardened core and clients
-        run: >-
-          docker run --rm github-project-mcp:test mypy --no-incremental
-          --cache-dir=/dev/null
-          clients/graphql_client.py clients/rest_client.py clients/resource_cache.py
-          clients/gh_cli_client.py core/config.py core/http_auth.py core/observability.py
-          core/context.py core/metrics.py core/circuit_breaker.py
-      - name: Run Bandit security scan
-        run: docker run --rm github-project-mcp:test bandit -r . -x ./tests,./docs,./profiles -ll -ii
-      - name: Audit Python dependencies
-        run: docker run --rm github-project-mcp:test pip-audit --progress-spinner off
-
-  image-security:
-    name: Container Image Vulnerability Scan
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Download image artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: mcp-image
-      - name: Load image
-        run: docker load < image.tar.gz
       - name: Scan image for high and critical vulnerabilities
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
@@ -124,24 +46,38 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
 
-  tools:
-    name: Tool-Count Regression
-    needs: build
+  validation:
+    name: Tests, Lint, Types and Dependency Security
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Download image artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: mcp-image
-      - name: Load image
-        run: docker load < image.tar.gz
+      - name: Build validation image
+        run: docker build --build-arg INSTALL_TEST_DEPS=true -t "$TEST_IMAGE" .
+      - name: Check Python syntax
+        run: docker run --rm "$TEST_IMAGE" python3 scripts/check_syntax.py
+      - name: Run unit and contract tests
+        run: docker run --rm "$TEST_IMAGE" python3 -m pytest tests/ -v --tb=short
       - name: Count registered tools
-        run: docker run --rm "$IMAGE" python3 scripts/count_tools.py
+        run: docker run --rm "$TEST_IMAGE" python3 scripts/count_tools.py
+      - name: Run Ruff correctness lint
+        run: docker run --rm "$TEST_IMAGE" ruff check --no-cache .
+      - name: Type-check hardened core and clients
+        run: >-
+          docker run --rm "$TEST_IMAGE" mypy --no-incremental
+          --cache-dir=/tmp/mypy-cache
+          clients/graphql_client.py clients/rest_client.py clients/resource_cache.py
+          clients/gh_cli_client.py clients/http_client_pool.py core/config.py core/http_auth.py core/observability.py
+          core/context.py core/metrics.py core/circuit_breaker.py core/runtime_config.py
+          core/audit.py services/publish_policy.py services/publish_operations.py
+          tools/publishing.py tools/meta/runtime_config.py
+      - name: Run Bandit security scan
+        run: docker run --rm "$TEST_IMAGE" bandit -r . -x ./tests,./docs,./profiles -ll -ii
+      - name: Audit Python dependencies
+        run: docker run --rm "$TEST_IMAGE" pip-audit --progress-spinner off
 
   secrets:
     name: Secret Scan

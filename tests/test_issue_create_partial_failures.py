@@ -88,6 +88,30 @@ async def test_no_assignees_means_a_single_gh_call() -> None:
 
 
 @pytest.mark.anyio
+async def test_update_reads_collections_once_and_sends_one_edit() -> None:
+    current = '{"assignees":[{"login":"old"}],"labels":[{"name":"wontfix"}]}'
+    run = AsyncMock(side_effect=[_ok(current), _ok()])
+    await _service(run).update(
+        37,
+        body="new body",
+        assignees=["ana"],
+        labels=["bug"],
+    )
+
+    assert run.await_count == 2
+    view_args = run.await_args_list[0].args[0]
+    assert view_args[:2] == ["issue", "view"]
+    assert view_args[view_args.index("--json") + 1] == "assignees,labels"
+    edit_args = run.await_args_list[1].args[0]
+    assert edit_args[:3] == ["issue", "edit", "37"]
+    assert edit_args[edit_args.index("--body") + 1] == "new body"
+    assert edit_args[edit_args.index("--add-assignee") + 1] == "ana"
+    assert edit_args[edit_args.index("--remove-assignee") + 1] == "old"
+    assert edit_args[edit_args.index("--add-label") + 1] == "bug"
+    assert edit_args[edit_args.index("--remove-label") + 1] == "wontfix"
+
+
+@pytest.mark.anyio
 async def test_create_project_item_returns_success_with_warnings() -> None:
     from services.issue_service import CreatedIssue
     from tools.issues import create_item as module

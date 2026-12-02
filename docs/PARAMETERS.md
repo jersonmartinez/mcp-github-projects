@@ -606,6 +606,10 @@ These values apply across all tools and are configured at the server level.
 | CLI output limit | `1,000,000` chars | Maximum gh CLI output retained in memory |
 | Concurrency limit | `5` (1–20) | From `GH_PROJECT_MAX_CONCURRENT_REQUESTS`; bounds independent GitHub operations inside bulk/update tools |
 | Resource metadata cache | `300s` (0–86,400) | From `GH_PROJECT_RESOURCE_CACHE_TTL_SECONDS`; short-lived in-process cache for stable labels, milestones and workflow definitions. Mutations invalidate the affected resource kind; zero disables it |
+| Resource metadata cache size | `256` entries | From `GH_PROJECT_RESOURCE_CACHE_MAX_ENTRIES`; oldest entries are evicted so multi-target/multi-tenant processes cannot grow this cache without bound |
+| HTTP client pool size | `64` clients | From `GH_PROJECT_HTTP_CLIENT_POOL_MAX_ENTRIES`; bounds credential/event-loop-scoped REST and GraphQL client pools |
+| HTTP client idle TTL | `600s` | From `GH_PROJECT_HTTP_CLIENT_IDLE_TTL_SECONDS`; idle pooled clients are closed and evicted |
+| Legacy `params` schema advertisement | `true` | From `MCP_ADVERTISE_LEGACY_PARAMS`; set `false` to reduce tool-schema context. The deprecated `{"params": {...}}` wrapper is still accepted at runtime |
 | HTTP body limit | `1,000,000` bytes | From `MCP_HTTP_MAX_BODY_BYTES`; rejects oversized Streamable HTTP MCP requests |
 | HTTP rate limit | `240/min` | From `MCP_HTTP_RATE_LIMIT_PER_MINUTE`; per-client budget keyed by token fingerprint or remote address |
 | HTTP token validation | `true` | From `MCP_HTTP_VALIDATE_TOKENS`; validates bearers before exposing MCP metadata, caching verdicts by fingerprint |

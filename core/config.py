@@ -264,6 +264,15 @@ class GitHubProjectSettings(BaseSettings):
             "the catalog; MCP_ACCESS_LEVEL remains the write/delete boundary."
         ),
     )
+    advertise_legacy_params: bool = Field(
+        default=True,
+        validation_alias="MCP_ADVERTISE_LEGACY_PARAMS",
+        description=(
+            "Advertise the deprecated {'params': {...}} compatibility wrapper "
+            "in tool schemas. Disable to reduce MCP schema context; runtime "
+            "unwrapping remains enabled."
+        ),
+    )
     # server_instructions reads MCP_SERVER_INSTRUCTIONS (parity with
     # mcp-monday-projects): replaces the built-in model instructions sent in
     # the MCP initialize result.
@@ -466,6 +475,33 @@ class GitHubProjectSettings(BaseSettings):
             "TTL for stable in-process resource metadata such as labels, "
             "milestones and workflow definitions "
             "(GH_PROJECT_RESOURCE_CACHE_TTL_SECONDS; zero disables it)."
+        ),
+    )
+    resource_cache_max_entries: int = Field(
+        default=256,
+        ge=1,
+        le=10_000,
+        description=(
+            "Maximum in-process stable-resource cache entries "
+            "(GH_PROJECT_RESOURCE_CACHE_MAX_ENTRIES)."
+        ),
+    )
+    http_client_pool_max_entries: int = Field(
+        default=64,
+        ge=1,
+        le=1_000,
+        description=(
+            "Maximum pooled HTTP clients retained across credential/loop scopes "
+            "(GH_PROJECT_HTTP_CLIENT_POOL_MAX_ENTRIES)."
+        ),
+    )
+    http_client_idle_ttl_seconds: int = Field(
+        default=600,
+        ge=30,
+        le=86_400,
+        description=(
+            "Idle TTL for pooled HTTP clients in multi-user HTTP mode "
+            "(GH_PROJECT_HTTP_CLIENT_IDLE_TTL_SECONDS)."
         ),
     )
 

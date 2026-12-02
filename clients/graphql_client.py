@@ -14,10 +14,12 @@ import hashlib
 import logging
 import random
 import threading
+from collections import OrderedDict
 from datetime import UTC, datetime
 
 import httpx
 
+from clients.http_client_pool import pooled_async_client, release_pooled_client
 from core.circuit_breaker import CircuitOpenError, github_circuit_breaker
 from core.config import get_settings
 from core.exceptions import (
@@ -34,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 GITHUB_GRAPHQL_URL = "https://api.github.com/graphql"
 _CLIENTS_LOCK = threading.Lock()
-_SHARED_CLIENTS: dict[tuple[asyncio.AbstractEventLoop, str, float], httpx.AsyncClient] = {}
+_SHARED_CLIENTS: OrderedDict[tuple[asyncio.AbstractEventLoop, str, float], httpx.AsyncClient] = OrderedDict()
 
 
 def _token_fingerprint(token: str) -> str:
@@ -42,35 +44,29 @@ def _token_fingerprint(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def _pool_key(token: str, timeout: float) -> tuple[asyncio.AbstractEventLoop, str, float]:
+    """Build the pool key for the current loop, credential and timeout."""
+    return (asyncio.get_running_loop(), _token_fingerprint(token), timeout)
+
+
 def _shared_http_client(token: str, timeout: float) -> httpx.AsyncClient:
-    """Return a pooled AsyncClient scoped to the event loop and credential.
+    """Acquire a pooled AsyncClient scoped to the event loop and credential.
 
     Authentication is still sent per request; credential fingerprinting only
     prevents connection reuse across different users in multi-tenant HTTP mode.
-    Closed event-loop entries are evicted before lookup so pytest loops and
-    short-lived embedding applications do not accumulate clients.
+    Every acquisition is paired with ``_release_shared_http_client`` so idle
+    eviction never closes a client underneath an active request.
     """
-    loop = asyncio.get_running_loop()
-    fingerprint = _token_fingerprint(token)
-    key = (loop, fingerprint, timeout)
+    key = _pool_key(token, timeout)
     with _CLIENTS_LOCK:
-        for cached_key, cached_client in list(_SHARED_CLIENTS.items()):
-            cached_loop = cached_key[0]
-            if cached_loop.is_closed() or cached_client.is_closed:
-                _SHARED_CLIENTS.pop(cached_key, None)
-        client = _SHARED_CLIENTS.get(key)
-        if client is None:
-            client = httpx.AsyncClient(
-                timeout=timeout,
-                limits=httpx.Limits(
-                    max_connections=20,
-                    max_keepalive_connections=10,
-                    keepalive_expiry=30.0,
-                ),
-                follow_redirects=False,
-            )
-            _SHARED_CLIENTS[key] = client
-        return client
+        return pooled_async_client(_SHARED_CLIENTS, key, timeout=timeout)
+
+
+def _release_shared_http_client(token: str, timeout: float) -> None:
+    """Release one pooled-client acquisition."""
+    key = _pool_key(token, timeout)
+    with _CLIENTS_LOCK:
+        release_pooled_client(_SHARED_CLIENTS, key)
 
 
 class GraphQLClient:
@@ -135,11 +131,14 @@ class GraphQLClient:
 
         try:
             client = _shared_http_client(token, self._timeout)
-            response = await client.post(
-                GITHUB_GRAPHQL_URL,
-                json=payload,
-                headers=headers,
-            )
+            try:
+                response = await client.post(
+                    GITHUB_GRAPHQL_URL,
+                    json=payload,
+                    headers=headers,
+                )
+            finally:
+                _release_shared_http_client(token, self._timeout)
         except httpx.TimeoutException as exc:
             breaker.record_failure()
             raise TimeoutError(

@@ -8,8 +8,10 @@ and JSON output parsing.
 import asyncio
 import json
 import os
+import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeGuard
+from urllib.parse import quote
 
 from clients.rest_client import GitHubRESTClient, RESTError
 from core.config import get_settings
@@ -132,13 +134,16 @@ def _option_value(args: list[str], name: str) -> str | None:
 
 
 
-def _valid_repository(value: str | None) -> bool:
+_REPOSITORY_PART = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+
+def _valid_repository(value: str | None) -> TypeGuard[str]:
     """Return true for a simple owner/repository CLI target."""
     if not value or value.count("/") != 1:
         return False
     owner, repo = value.split("/", 1)
-    return bool(owner and repo) and all(
-        part not in ("", ".", "..") and not part.startswith(("/", "\\"))
+    return all(
+        part not in ("", ".", "..") and _REPOSITORY_PART.fullmatch(part) is not None
         for part in (owner, repo)
     )
 
@@ -235,6 +240,29 @@ def _normalize_api_endpoint(endpoint: str) -> str | None:
     return endpoint
 
 
+def _render_simple_jq(payload: Any, expression: str) -> str | None:
+    """Render the small deterministic ``--jq`` subset used by this repository."""
+    if expression in {".node_id", ".id", ".number"}:
+        if not isinstance(payload, dict):
+            return None
+        value = payload.get(expression[1:])
+        if value is None:
+            return "null\n"
+        if isinstance(value, (dict, list)):
+            return json.dumps(value, separators=(",", ":"), ensure_ascii=False) + "\n"
+        return f"{value}\n"
+    if expression == ".[].number":
+        if not isinstance(payload, list):
+            return None
+        values: list[str] = []
+        for item in payload:
+            if not isinstance(item, dict) or "number" not in item:
+                return None
+            values.append(str(item["number"]))
+        return "".join(f"{value}\n" for value in values)
+    return None
+
+
 # ── Client ───────────────────────────────────────────────────────────────────
 
 
@@ -299,8 +327,16 @@ class GHCLIClient:
                 return await self._rest_api(rest, args)
             if args[:2] == ["issue", "list"]:
                 return await self._rest_issue_list(rest, args)
+            if args[:2] == ["issue", "view"]:
+                return await self._rest_issue_view(rest, args)
+            if args[:2] == ["issue", "create"]:
+                return await self._rest_issue_create(rest, args)
+            if args[:2] == ["issue", "edit"]:
+                return await self._rest_issue_edit(rest, args)
             if args[:2] == ["label", "list"]:
                 return await self._rest_label_list(rest, args)
+            if args[:2] == ["label", "create"]:
+                return await self._rest_label_create(rest, args)
             if args[:2] == ["issue", "comment"]:
                 return await self._rest_issue_comment(rest, args)
             if args[:2] == ["issue", "close"]:
@@ -322,14 +358,14 @@ class GHCLIClient:
     async def _rest_api(self, rest: GitHubRESTClient, args: list[str]) -> CommandResult | None:
         """Implement the common non-interactive ``gh api`` subset over pooled REST.
 
-        Supported shape: one endpoint, an optional explicit method, and simple
-        ``-f``/``-F`` fields. Output-transforming or transport-specific options
-        (``--jq``, custom headers, pagination expansion, input files, host
-        overrides) intentionally fall back to the real CLI because changing
-        them would alter the public contract.
+        Supported shape: one endpoint, an optional explicit method, simple
+        ``-f``/``-F`` fields, and the repository's small scalar ``--jq``
+        projections. Other output-transforming or transport-specific options
+        (custom headers, pagination expansion, input files, host overrides)
+        intentionally fall back to the real CLI because changing them would
+        alter the public contract.
         """
         unsupported_prefixes = (
-            "--jq",
             "--template",
             "--paginate",
             "--input",
@@ -343,13 +379,27 @@ class GHCLIClient:
         method: str | None = None
         endpoint: str | None = None
         body: dict[str, Any] = {}
+        jq_expression: str | None = None
         has_fields = False
+        seen_field_keys: set[str] = set()
         index = 1
         while index < len(args):
             arg = args[index]
             key = arg.split("=", 1)[0]
             if key in unsupported_prefixes:
                 return None
+            if arg == "--jq":
+                if index + 1 >= len(args) or jq_expression is not None:
+                    return None
+                jq_expression = args[index + 1]
+                index += 2
+                continue
+            if arg.startswith("--jq="):
+                if jq_expression is not None:
+                    return None
+                jq_expression = arg.split("=", 1)[1]
+                index += 1
+                continue
             if arg in ("-X", "--method"):
                 if index + 1 >= len(args):
                     return None
@@ -365,6 +415,10 @@ class GHCLIClient:
                     return None
                 assignment = args[index + 1]
                 typed = arg in ("-F", "--field")
+                field_key = assignment.split("=", 1)[0]
+                if field_key in seen_field_keys:
+                    return None
+                seen_field_keys.add(field_key)
                 if not _assign_gh_field(body, assignment, typed=typed):
                     return None
                 has_fields = True
@@ -372,6 +426,10 @@ class GHCLIClient:
                 continue
             if arg.startswith(("-f", "-F")) and len(arg) > 2:
                 assignment = arg[2:]
+                field_key = assignment.split("=", 1)[0]
+                if field_key in seen_field_keys:
+                    return None
+                seen_field_keys.add(field_key)
                 if not _assign_gh_field(body, assignment, typed=arg.startswith("-F")):
                     return None
                 has_fields = True
@@ -380,6 +438,10 @@ class GHCLIClient:
             if arg.startswith("--field=") or arg.startswith("--raw-field="):
                 assignment = arg.split("=", 1)[1]
                 typed = arg.startswith("--field=")
+                field_key = assignment.split("=", 1)[0]
+                if field_key in seen_field_keys:
+                    return None
+                seen_field_keys.add(field_key)
                 if not _assign_gh_field(body, assignment, typed=typed):
                     return None
                 has_fields = True
@@ -400,15 +462,30 @@ class GHCLIClient:
         # silently changing the GraphQL contract.
         if normalized is None or normalized == "/graphql":
             return None
-        effective_method = method or ("POST" if has_fields else "GET")
-        if effective_method not in {"GET", "POST", "PATCH", "PUT", "DELETE"}:
+        supported_jq = {".node_id", ".id", ".number", ".[].number"}
+        if jq_expression is not None and jq_expression not in supported_jq:
             return None
+        effective_method = method or ("POST" if has_fields else "GET")
+        if effective_method not in {"GET", "HEAD", "POST", "PATCH", "PUT", "DELETE"}:
+            return None
+        read_method = effective_method in {"GET", "HEAD"}
+        if read_method and any(isinstance(value, (dict, list)) for value in body.values()):
+            return None
+        request_kwargs: dict[str, Any] = {}
+        if has_fields and read_method:
+            request_kwargs["params"] = body
+        elif has_fields:
+            request_kwargs["json_body"] = body
         payload = await rest.request(
             effective_method,
             normalized,
-            json_body=body if has_fields else None,
+            **request_kwargs,
         )
-        if payload is None:
+        if jq_expression is not None:
+            stdout = _render_simple_jq(payload, jq_expression)
+            if stdout is None:
+                raise RESTError(f"REST response did not match jq projection {jq_expression}")
+        elif payload is None:
             stdout = ""
         elif isinstance(payload, str):
             stdout = payload
@@ -437,6 +514,17 @@ class GHCLIClient:
         repo = options.get("--repo")
         if not _valid_repository(repo):
             return None
+        fields = [
+            field.strip()
+            for field in (options.get("--json") or "").split(",")
+            if field.strip()
+        ]
+        supported_fields = {
+            "number", "title", "body", "state", "labels", "assignees", "milestone",
+            "createdAt", "updatedAt", "closedAt", "url",
+        }
+        if not fields or any(field not in supported_fields for field in fields):
+            return None
         try:
             limit = max(1, min(1000, int(options.get("--limit", "30"))))
         except ValueError:
@@ -448,6 +536,8 @@ class GHCLIClient:
         elif state != "all":
             return None
         if options.get("--assignee"):
+            if options["--assignee"].startswith("@"):
+                return None
             params["assignee"] = options["--assignee"]
 
         issues: list[dict[str, Any]] = []
@@ -463,13 +553,290 @@ class GHCLIClient:
             if len(payload) < int(params["per_page"]):
                 break
             params["page"] += 1
-        fields = [
-            field.strip()
-            for field in (options.get("--json") or "").split(",")
-            if field.strip()
-        ]
         shaped = [_rest_issue_json(issue, fields) for issue in issues[:limit]]
         return CommandResult(stdout=json.dumps(shaped, separators=(",", ":")), stderr="", return_code=0)
+
+    async def _rest_issue_view(self, rest: GitHubRESTClient, args: list[str]) -> CommandResult | None:
+        """Implement the JSON-shaped ``gh issue view`` subset used by tools."""
+        if len(args) < 3 or not args[2].isdigit():
+            return None
+        repo: str | None = None
+        json_fields: str | None = None
+        index = 3
+        while index < len(args):
+            arg = args[index]
+            if arg == "--repo" and index + 1 < len(args):
+                repo = args[index + 1]
+                index += 2
+            elif arg.startswith("--repo="):
+                repo = arg.split("=", 1)[1]
+                index += 1
+            elif arg == "--json" and index + 1 < len(args):
+                json_fields = args[index + 1]
+                index += 2
+            elif arg.startswith("--json="):
+                json_fields = arg.split("=", 1)[1]
+                index += 1
+            else:
+                return None
+        if not _valid_repository(repo) or json_fields is None:
+            return None
+        fields = [field.strip() for field in json_fields.split(",") if field.strip()]
+        supported = {
+            "number", "title", "body", "state", "labels", "assignees", "milestone",
+            "createdAt", "updatedAt", "closedAt", "url",
+        }
+        if not fields or any(field not in supported for field in fields):
+            return None
+        payload = await rest.request("GET", f"/repos/{repo}/issues/{args[2]}")
+        if not isinstance(payload, dict) or "pull_request" in payload:
+            return None
+        shaped = _rest_issue_json(payload, fields)
+        return CommandResult(stdout=json.dumps(shaped, separators=(",", ":")), stderr="", return_code=0)
+
+    async def _rest_issue_create(self, rest: GitHubRESTClient, args: list[str]) -> CommandResult | None:
+        """Implement non-interactive ``gh issue create`` over REST."""
+        repo: str | None = None
+        title: str | None = None
+        body: str | None = None
+        body_file: str | None = None
+        milestone: str | None = None
+        labels: list[str] = []
+        assignees: list[str] = []
+        index = 2
+        while index < len(args):
+            arg = args[index]
+            value: str | None = None
+            key = arg
+            if "=" in arg and arg.startswith("--"):
+                key, value = arg.split("=", 1)
+            elif index + 1 < len(args) and arg.startswith("--") and arg not in {"--force"}:
+                value = args[index + 1]
+            if key in {"--repo", "--title", "--body", "--body-file", "--milestone", "--label", "--assignee"}:
+                if value is None:
+                    return None
+                if key == "--repo":
+                    repo = value
+                elif key == "--title":
+                    title = value
+                elif key == "--body":
+                    body = value
+                elif key == "--body-file":
+                    body_file = value
+                elif key == "--milestone":
+                    milestone = value
+                elif key == "--label":
+                    labels.extend(part.strip() for part in value.split(",") if part.strip())
+                elif key == "--assignee":
+                    assignees.extend(part.strip() for part in value.split(",") if part.strip())
+                index += 1 if "=" in arg else 2
+                continue
+            return None
+        if not _valid_repository(repo) or title is None or (body is not None and body_file is not None):
+            return None
+        if any(assignee.startswith("@") for assignee in assignees):
+            return None
+        if body_file == "-":
+            return None
+        if body_file is not None:
+            try:
+                with open(body_file, encoding="utf-8") as handle:
+                    body = handle.read()
+            except OSError as exc:
+                raise RESTError(f"could not read body file: {exc}") from exc
+        json_body: dict[str, Any] = {"title": title, "body": body or ""}
+        if labels:
+            json_body["labels"] = list(dict.fromkeys(labels))
+        requested_assignees = list(dict.fromkeys(assignees))
+        if milestone:
+            json_body["milestone"] = await self._rest_milestone_number(rest, repo, milestone)
+        payload = await rest.request("POST", f"/repos/{repo}/issues", json_body=json_body)
+        if requested_assignees:
+            number = payload.get("number") if isinstance(payload, dict) else None
+            if not isinstance(number, int):
+                raise RESTError("GitHub REST issue creation returned no issue number")
+            await rest.request(
+                "PATCH",
+                f"/repos/{repo}/issues/{number}",
+                json_body={"assignees": requested_assignees},
+            )
+        url = payload.get("html_url", "") if isinstance(payload, dict) else ""
+        return CommandResult(stdout=f"{url}\n" if url else "", stderr="", return_code=0)
+
+    async def _rest_issue_edit(self, rest: GitHubRESTClient, args: list[str]) -> CommandResult | None:
+        """Implement the field-update subset of ``gh issue edit`` over REST."""
+        if len(args) < 3 or not args[2].isdigit():
+            return None
+        repo: str | None = None
+        title: str | None = None
+        body: str | None = None
+        body_file: str | None = None
+        milestone: str | None = None
+        add_labels: list[str] = []
+        remove_labels: list[str] = []
+        add_assignees: list[str] = []
+        remove_assignees: list[str] = []
+        value_options = {
+            "--repo", "--title", "--body", "--body-file", "--milestone",
+            "--add-label", "--remove-label", "--add-assignee", "--remove-assignee",
+        }
+        index = 3
+        while index < len(args):
+            arg = args[index]
+            key = arg.split("=", 1)[0]
+            if key not in value_options:
+                return None
+            if "=" in arg:
+                value = arg.split("=", 1)[1]
+                index += 1
+            elif index + 1 < len(args):
+                value = args[index + 1]
+                index += 2
+            else:
+                return None
+            if key == "--repo":
+                repo = value
+            elif key == "--title":
+                title = value
+            elif key == "--body":
+                body = value
+            elif key == "--body-file":
+                body_file = value
+            elif key == "--milestone":
+                milestone = value
+            elif key == "--add-label":
+                add_labels.extend(part.strip() for part in value.split(",") if part.strip())
+            elif key == "--remove-label":
+                remove_labels.extend(part.strip() for part in value.split(",") if part.strip())
+            elif key == "--add-assignee":
+                add_assignees.extend(part.strip() for part in value.split(",") if part.strip())
+            elif key == "--remove-assignee":
+                remove_assignees.extend(part.strip() for part in value.split(",") if part.strip())
+        if not _valid_repository(repo) or (body is not None and body_file is not None):
+            return None
+        if any(assignee.startswith("@") for assignee in [*add_assignees, *remove_assignees]):
+            return None
+        if body_file == "-":
+            return None
+        if body_file is not None:
+            try:
+                with open(body_file, encoding="utf-8") as handle:
+                    body = handle.read()
+            except OSError as exc:
+                raise RESTError(f"could not read body file: {exc}") from exc
+
+        needs_current = any((add_assignees, remove_assignees))
+        current: dict[str, Any] = {}
+        if needs_current:
+            fetched = await rest.request("GET", f"/repos/{repo}/issues/{args[2]}")
+            if not isinstance(fetched, dict):
+                return None
+            current = fetched
+
+        json_body: dict[str, Any] = {}
+        if title is not None:
+            json_body["title"] = title
+        if body is not None:
+            json_body["body"] = body
+        if milestone:
+            json_body["milestone"] = await self._rest_milestone_number(rest, repo, milestone)
+        if add_assignees or remove_assignees:
+            existing = [
+                str(user.get("login"))
+                for user in current.get("assignees", [])
+                if isinstance(user, dict) and user.get("login")
+            ]
+            assignees = list(dict.fromkeys([*existing, *add_assignees]))
+            remove = set(remove_assignees)
+            json_body["assignees"] = [user for user in assignees if user not in remove]
+        if json_body:
+            await rest.request("PATCH", f"/repos/{repo}/issues/{args[2]}", json_body=json_body)
+        if add_labels:
+            await rest.request(
+                "POST",
+                f"/repos/{repo}/issues/{args[2]}/labels",
+                json_body={"labels": list(dict.fromkeys(add_labels))},
+            )
+        for label in dict.fromkeys(remove_labels):
+            await rest.request(
+                "DELETE",
+                f"/repos/{repo}/issues/{args[2]}/labels/{quote(label, safe='')}",
+            )
+        return CommandResult(stdout="", stderr="", return_code=0)
+
+    async def _rest_milestone_number(self, rest: GitHubRESTClient, repo: str, title: str) -> int:
+        """Resolve a milestone title to the integer required by REST issue writes."""
+        page = 1
+        while True:
+            payload = await rest.request(
+                "GET",
+                f"/repos/{repo}/milestones",
+                params={"state": "all", "per_page": 100, "page": page},
+            )
+            if not isinstance(payload, list):
+                break
+            for milestone in payload:
+                if isinstance(milestone, dict) and milestone.get("title") == title:
+                    number = milestone.get("number")
+                    if isinstance(number, int):
+                        return number
+            if len(payload) < 100:
+                break
+            page += 1
+        raise RESTError(f"milestone not found: {title}", status_code=422)
+
+    async def _rest_label_create(self, rest: GitHubRESTClient, args: list[str]) -> CommandResult | None:
+        """Implement ``gh label create NAME --repo R --color C [--force]``."""
+        if len(args) < 3 or args[2].startswith("-"):
+            return None
+        name = args[2]
+        repo: str | None = None
+        color: str | None = None
+        description: str | None = None
+        force = False
+        index = 3
+        while index < len(args):
+            arg = args[index]
+            key = arg.split("=", 1)[0]
+            if key == "--force":
+                force = True
+                index += 1
+                continue
+            if key not in {"--repo", "--color", "--description"}:
+                return None
+            if "=" in arg:
+                value = arg.split("=", 1)[1]
+                index += 1
+            elif index + 1 < len(args):
+                value = args[index + 1]
+                index += 2
+            else:
+                return None
+            if key == "--repo":
+                repo = value
+            elif key == "--color":
+                color = value.lstrip("#")
+            elif key == "--description":
+                description = value
+        if not _valid_repository(repo) or not color:
+            return None
+        json_body: dict[str, Any] = {"name": name, "color": color}
+        if description is not None:
+            json_body["description"] = description
+        try:
+            await rest.request("POST", f"/repos/{repo}/labels", json_body=json_body)
+        except RESTError as exc:
+            if not force or exc.status_code != 422:
+                raise
+            update_body = {"color": color}
+            if description is not None:
+                update_body["description"] = description
+            await rest.request(
+                "PATCH",
+                f"/repos/{repo}/labels/{quote(name, safe='')}",
+                json_body=update_body,
+            )
+        return CommandResult(stdout="", stderr="", return_code=0)
 
     async def _rest_label_list(self, rest: GitHubRESTClient, args: list[str]) -> CommandResult | None:
         """Implement the common JSON-shaped ``gh label list`` invocation."""

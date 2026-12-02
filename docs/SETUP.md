@@ -432,6 +432,12 @@ GH_PROJECT_SCOPE_LOCK=true
 Use `MCP_WRITE_TOOL_ALLOWLIST` only when an even narrower exception list is
 needed. Unknown profile names fail configuration validation at startup.
 
+For context-constrained clients, `MCP_ADVERTISE_LEGACY_PARAMS=false` removes
+the deprecated `params` compatibility property from advertised tool schemas.
+Runtime compatibility is unchanged: existing `{"params": {...}}` calls are
+still accepted and unwrapped. Keep the default `true` while migrating clients
+that inspect schemas rather than using the documented flat arguments.
+
 ### Model instructions, repository documentation and governed commits
 
 The `initialize` result carries built-in **server instructions** telling the

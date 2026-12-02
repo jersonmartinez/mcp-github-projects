@@ -65,7 +65,7 @@ fields that have no dedicated attribute.
 
 **Filters** (all optional): status, priority, labels, assignee, milestone, due_date, due_date_op (before/after/exact)
 
-Bodies are compact by default: `include_body` is `false`, so list responses omit full issue/PR bodies and the GraphQL query does not ask GitHub to materialize them. Set `include_body: true` only when the client really needs body text; use `get_issue_detail` for one-off detail reads.
+Bodies are compact by default: `include_body` is `false`, so list responses omit full issue/PR bodies and the GraphQL query does not ask GitHub to materialize them. Item serialization is also sparse: absent optional values and the unrequested `body` key are omitted instead of being emitted as `null` or empty strings. Set `include_body: true` only when the client really needs body text; use `get_issue_detail` for one-off detail reads.
 
 ### create_project_item
 

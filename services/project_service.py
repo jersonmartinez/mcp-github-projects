@@ -22,6 +22,7 @@ from graphql.mutations import (
     UPDATE_FIELD_MUTATION,
 )
 from graphql.queries import (
+    RESOLVE_PROJECT_ITEM_QUERY,
     get_list_items_query,
     get_query_variables,
 )
@@ -129,6 +130,8 @@ class ProjectService:
     async def list_all_items(
         self,
         metadata: ProjectMetadata,
+        *,
+        include_body: bool = False,
     ) -> list[ProjectItem]:
         """List EVERY item on the board, paging past ``GH_PROJECT_MAX_ITEMS``.
 
@@ -139,12 +142,18 @@ class ProjectService:
 
         Args:
             metadata: Discovered project metadata.
+            include_body: Include full content bodies. False by default because
+                reconciliation callers normally need only numbers, state and
+                project fields.
 
         Returns:
             All parsed ProjectItem objects on the board.
         """
         return await self._fetch_all_items(
-            metadata, get_settings().max_items, exhaustive=True
+            metadata,
+            get_settings().max_items,
+            exhaustive=True,
+            include_body=include_body,
         )
 
     async def add_item(
@@ -250,9 +259,21 @@ class ProjectService:
             The project item node ID, or None if the number is not on the
             board (or is ambiguous across repositories).
         """
-        # Exhaustive on purpose: a recently added card sits after the first
-        # GH_PROJECT_MAX_ITEMS items on a large board, and a capped scan would
-        # report it as "not on the board" right after add_item_to_project.
+        # Exhaustive on purpose as an inconclusive-result fallback: a recently
+        # added card sits after the first GH_PROJECT_MAX_ITEMS items on a large
+        # board, and a capped scan would report it as "not on the board" right
+        # after add_item_to_project. When the repository is known, GitHub can
+        # resolve the content's project memberships directly; both a match and
+        # a successful empty membership answer are conclusive.
+        repository = repository or self._context.target.repository_full_name
+        conclusive, targeted_item_id = await self._resolve_item_id_targeted(
+            metadata,
+            issue_or_pr_number,
+            repository,
+        )
+        if conclusive:
+            return targeted_item_id
+
         items = await self._fetch_all_items(
             metadata,
             get_settings().max_items,
@@ -260,7 +281,6 @@ class ProjectService:
             include_body=False,
         )
         matches = [item for item in items if item.issue_number == issue_or_pr_number]
-        repository = repository or self._context.target.repository_full_name
         if repository:
             prefix = f"https://github.com/{repository}/".lower()
             matches = [
@@ -273,6 +293,72 @@ class ProjectService:
             )
             return None
         return matches[0].node_id if matches else None
+
+    async def _resolve_item_id_targeted(
+        self,
+        metadata: ProjectMetadata,
+        issue_or_pr_number: int,
+        repository: str | None,
+    ) -> tuple[bool, str | None]:
+        """Resolve through ``Issue/PullRequest.projectItems`` when possible.
+
+        The boolean reports whether the targeted query produced a trustworthy
+        answer. Unexpected responses or transport/schema failures fall back to
+        the established exhaustive scan so behavior remains conservative.
+        """
+        if not repository:
+            return False, None
+        if "/" in repository:
+            owner, repo_name = repository.split("/", 1)
+        else:
+            owner, repo_name = self._context.target.owner_login, repository
+        if not owner or not repo_name:
+            return False, None
+
+        try:
+            response = await self._graphql_client.execute_with_retry(
+                RESOLVE_PROJECT_ITEM_QUERY,
+                {"owner": owner, "repo": repo_name, "number": issue_or_pr_number},
+                is_mutation=False,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Targeted project-item resolution failed for %s/%s#%d; falling back to board scan: %s",
+                owner,
+                repo_name,
+                issue_or_pr_number,
+                exc,
+            )
+            return False, None
+
+        repository_data = response.get("data", {}).get("repository")
+        if not isinstance(repository_data, dict):
+            return False, None
+
+        truncated = False
+        for content_key in ("issue", "pullRequest"):
+            content = repository_data.get(content_key)
+            if not isinstance(content, dict):
+                continue
+            connection = content.get("projectItems")
+            if not isinstance(connection, dict):
+                return False, None
+            page_info = connection.get("pageInfo")
+            if isinstance(page_info, dict) and page_info.get("hasNextPage"):
+                truncated = True
+            for item in connection.get("nodes", []):
+                if not isinstance(item, dict):
+                    continue
+                project = item.get("project")
+                if (
+                    isinstance(project, dict)
+                    and project.get("id") == metadata.project_id
+                    and item.get("id")
+                ):
+                    return True, item["id"]
+        if truncated:
+            return False, None
+        return True, None
 
     async def resolve_content_id(
         self,

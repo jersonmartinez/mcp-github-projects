@@ -26,9 +26,10 @@ services:
     stdin_open: true
     tty: false
     restart: "no"
-    # Health check: verifica que Python y las tools cargan correctamente
+    # Health check: verifies the Python runtime and required packages without
+    # importing/registering every MCP tool on every probe.
     healthcheck:
-      test: ["CMD", "python3", "-c", "import sys; sys.path.insert(0,'/app'); import server; print('ok')"]
+      test: ["CMD", "python3", "-c", "import importlib.util as i,sys; sys.exit(0 if i.find_spec('fastmcp') and i.find_spec('pydantic') else 1)"]
       interval: 30s
       timeout: 5s
       retries: 1

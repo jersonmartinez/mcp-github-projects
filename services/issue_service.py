@@ -215,17 +215,47 @@ class IssueService:
             CLIError: If any `gh` command fails.
             CLITimeoutError: If any command exceeds the configured timeout.
         """
-        # Handle body update with a simple gh issue edit --body
+        # Fetch mutable collections once, compute both replacements, and send
+        # one edit command. Besides avoiding two duplicate reads, this lets the
+        # REST fast path collapse body/label/assignee writes into one PATCH.
+        current_assignees: list[str] = []
+        current_labels: list[str] = []
+        if assignees is not None or labels is not None:
+            current_assignees, current_labels = await self._get_current_assignees_labels(
+                issue_number
+            )
+
+        args: list[str] = [
+            "issue",
+            "edit",
+            str(issue_number),
+            *self._repo_flag,
+        ]
         if body is not None:
-            await self._edit_body(issue_number, body)
+            args.extend(["--body", body])
 
-        # Handle assignee replacement
         if assignees is not None:
-            await self._replace_assignees(issue_number, assignees)
+            current_set = set(current_assignees)
+            new_set = set(assignees)
+            to_add = new_set - current_set
+            to_remove = current_set - new_set
+            if to_add:
+                args.extend(["--add-assignee", ",".join(sorted(to_add))])
+            if to_remove:
+                args.extend(["--remove-assignee", ",".join(sorted(to_remove))])
 
-        # Handle label replacement
         if labels is not None:
-            await self._replace_labels(issue_number, labels)
+            current_set = set(current_labels)
+            new_set = set(labels)
+            to_add = new_set - current_set
+            to_remove = current_set - new_set
+            if to_add:
+                args.extend(["--add-label", ",".join(sorted(to_add))])
+            if to_remove:
+                args.extend(["--remove-label", ",".join(sorted(to_remove))])
+
+        if len(args) > 5:
+            await self._gh.run(args)
 
     async def _edit_body(self, issue_number: int, body: str) -> None:
         """Update the issue body."""
@@ -304,6 +334,22 @@ class IssueService:
             args.extend(["--remove-label", ",".join(sorted(to_remove))])
 
         await self._gh.run(args)
+
+    async def _get_current_assignees_labels(self, issue_number: int) -> tuple[list[str], list[str]]:
+        """Fetch current assignees and labels with one issue read."""
+        args: list[str] = [
+            "issue",
+            "view",
+            str(issue_number),
+            *self._repo_flag,
+            "--json",
+            "assignees,labels",
+        ]
+        result = await self._gh.run(args)
+        data = parse_json_object(result.stdout, context="gh issue view")
+        assignees = [a["login"] for a in data.get("assignees", [])]
+        labels = [label["name"] for label in data.get("labels", [])]
+        return assignees, labels
 
     async def _get_current_assignees(self, issue_number: int) -> list[str]:
         """Fetch the current assignees for an issue."""

@@ -92,7 +92,7 @@ _ITEMS_FRAGMENT: str = """
               body @include(if: $includeBody)
               url
               state
-              assignees(first: 100) {
+              assignees(first: 10) {
                 nodes {
                   login
                 }
@@ -109,7 +109,7 @@ _ITEMS_FRAGMENT: str = """
               body @include(if: $includeBody)
               url
               state
-              assignees(first: 100) {
+              assignees(first: 10) {
                 nodes {
                   login
                 }
@@ -126,7 +126,7 @@ _ITEMS_FRAGMENT: str = """
             }
             __typename
           }
-          fieldValues(first: 100) {
+          fieldValues(first: 50) {
             nodes {
               ... on ProjectV2ItemFieldSingleSelectValue {
                 name
@@ -204,6 +204,45 @@ LIST_ITEMS_QUERY_USER: str = (
     "}"
 )
 
+# ── Targeted Project Item Lookup ─────────────────────────────────────────────
+
+# Resolve one repository issue/PR directly to its project item memberships.
+# This avoids scanning every board card when the caller already knows the
+# repository and issue/PR number. Issues and pull requests share a numbering
+# sequence, so at most one of the two aliases normally resolves.
+RESOLVE_PROJECT_ITEM_QUERY: str = """
+query ResolveProjectItem($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    issue(number: $number) {
+      projectItems(first: 20, includeArchived: false) {
+        pageInfo {
+          hasNextPage
+        }
+        nodes {
+          id
+          project {
+            id
+          }
+        }
+      }
+    }
+    pullRequest(number: $number) {
+      projectItems(first: 20, includeArchived: false) {
+        pageInfo {
+          hasNextPage
+        }
+        nodes {
+          id
+          project {
+            id
+          }
+        }
+      }
+    }
+  }
+}
+""".strip()
+
 # ── Item Status Query (node-based, owner-agnostic) ───────────────────────────
 
 GET_ITEM_STATUS_QUERY: str = """
@@ -222,7 +261,7 @@ query GetItemStatus($itemId: ID!) {
         }
         __typename
       }
-      fieldValues(first: 100) {
+      fieldValues(first: 50) {
         nodes {
           ... on ProjectV2ItemFieldSingleSelectValue {
             name

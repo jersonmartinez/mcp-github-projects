@@ -12,6 +12,7 @@ Usage (the container's default command):
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import sys
@@ -416,13 +417,23 @@ def _build_tool(fn, tool_name: str) -> FunctionTool:
         idempotent_hint=access is ToolAccess.READ,
         open_world_hint=True,
     )
-    tool = FunctionTool.from_function(
-        with_request_context(normalized, tool_name, access.value),
-        name=tool_name,
-        description=original.description,
-        annotations=annotations,
+    # The normalized callable intentionally has a synthetic transport-level
+    # signature, while ``schema`` is the authoritative flat input schema.
+    # Deriving a second FunctionTool for that synthetic signature would repeat
+    # the expensive type adaptation for every registered tool only to overwrite
+    # the result here. Reuse the original derivation and replace the callable.
+    return original.model_copy(
+        update={
+            "fn": with_request_context(normalized, tool_name, access.value),
+            "parameters": schema,
+            "annotations": annotations,
+            # Deriving the synthetic normalized function historically produced
+            # no output schema. Preserve that wire contract exactly while
+            # avoiding the duplicate derivation.
+            "output_schema": None,
+            "return_type": inspect.Signature.empty,
+        }
     )
-    return tool.model_copy(update={"parameters": schema})
 
 
 if __name__ == "__main__":

@@ -12,10 +12,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import threading
+from collections import OrderedDict
 from typing import Any
 
 import httpx
 
+from clients.http_client_pool import pooled_async_client, release_pooled_client
 from core.circuit_breaker import CircuitOpenError, github_circuit_breaker
 from core.config import get_settings
 from core.hardening import bounded_text
@@ -24,7 +26,7 @@ from models.context import GitHubContext
 
 _GITHUB_API_URL = "https://api.github.com"
 _CLIENTS_LOCK = threading.Lock()
-_SHARED_CLIENTS: dict[tuple[asyncio.AbstractEventLoop, str, float], httpx.AsyncClient] = {}
+_SHARED_CLIENTS: OrderedDict[tuple[asyncio.AbstractEventLoop, str, float], httpx.AsyncClient] = OrderedDict()
 
 
 class RESTError(Exception):
@@ -41,28 +43,28 @@ def _fingerprint(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def _pool_key(token: str, timeout: float) -> tuple[asyncio.AbstractEventLoop, str, float]:
+    """Build the pool key for the current loop and credential."""
+    return (asyncio.get_running_loop(), _fingerprint(token), timeout)
+
+
 def _shared_client(token: str, timeout: float) -> httpx.AsyncClient:
-    """Return a pooled client scoped to the current loop and credential."""
-    loop = asyncio.get_running_loop()
-    key = (loop, _fingerprint(token), timeout)
+    """Acquire a pooled client scoped to the current loop and credential."""
+    key = _pool_key(token, timeout)
     with _CLIENTS_LOCK:
-        for cached_key, cached_client in list(_SHARED_CLIENTS.items()):
-            if cached_key[0].is_closed() or cached_client.is_closed:
-                _SHARED_CLIENTS.pop(cached_key, None)
-        client = _SHARED_CLIENTS.get(key)
-        if client is None:
-            client = httpx.AsyncClient(
-                base_url=_GITHUB_API_URL,
-                timeout=timeout,
-                limits=httpx.Limits(
-                    max_connections=20,
-                    max_keepalive_connections=10,
-                    keepalive_expiry=30.0,
-                ),
-                follow_redirects=False,
-            )
-            _SHARED_CLIENTS[key] = client
-        return client
+        return pooled_async_client(
+            _SHARED_CLIENTS,
+            key,
+            timeout=timeout,
+            base_url=_GITHUB_API_URL,
+        )
+
+
+def _release_shared_client(token: str, timeout: float) -> None:
+    """Release one pooled-client acquisition."""
+    key = _pool_key(token, timeout)
+    with _CLIENTS_LOCK:
+        release_pooled_client(_SHARED_CLIENTS, key)
 
 
 class GitHubRESTClient:
@@ -96,7 +98,6 @@ class GitHubRESTClient:
                 raise RESTError("GitHubRESTClient has no credential context")
             token = await self._context.resolve_token()
         settings = get_settings()
-        client = _shared_client(token, settings.timeout_seconds)
         headers = {
             "Authorization": f"Bearer {token}",
             "Accept": "application/vnd.github+json",
@@ -110,14 +111,18 @@ class GitHubRESTClient:
         except CircuitOpenError as exc:
             raise RESTError(str(exc), retry_after=exc.retry_after) from exc
         try:
-            response = await client.request(
-                method.upper(),
-                path,
-                params=params,
-                json=json_body,
-                content=content,
-                headers=headers,
-            )
+            client = _shared_client(token, settings.timeout_seconds)
+            try:
+                response = await client.request(
+                    method.upper(),
+                    path,
+                    params=params,
+                    json=json_body,
+                    content=content,
+                    headers=headers,
+                )
+            finally:
+                _release_shared_client(token, settings.timeout_seconds)
         except httpx.TimeoutException as exc:
             breaker.record_failure()
             raise RESTError(f"GitHub REST request timed out after {settings.timeout_seconds}s") from exc

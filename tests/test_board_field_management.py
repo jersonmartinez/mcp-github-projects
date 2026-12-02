@@ -400,6 +400,8 @@ class _PagedGraphQL:
 
     async def execute_with_retry(self, query, variables, is_mutation=False):
         self.calls += 1
+        if "projectItems" in query:
+            raise RuntimeError("targeted projectItems probe unavailable")
         return self.pages[variables.get("after")]
 
 
@@ -422,7 +424,7 @@ async def test_resolve_item_id_finds_items_beyond_max_items(monkeypatch) -> None
     svc = ProjectService(graphql_client=graphql, gh_client=object(), context=_user_context())
 
     assert await svc.resolve_item_id(_metadata(), 42) == "ITEM_NEW"
-    assert graphql.calls == 2
+    assert graphql.calls == 3  # targeted miss + two fallback scan pages
 
 
 # ── #18: add_item_by_content_id ──────────────────────────────────────────────
