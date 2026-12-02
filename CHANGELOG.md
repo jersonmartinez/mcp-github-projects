@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.1] - 2026-12-02
+
+### ⚡ Performance
+
+- **Implement audit-driven optimization** by @jersonmartinez in [#201](https://github.com/jersonmartinez/mcp-github-projects/pull/201).
+
+### 📦 Release data
+
+- **Version:** `v1.11.1` (`patch` bump from `v1.11.0` — performance improvement).
+- **Compatibility:** ✅ backwards-compatible fix or maintenance release.
+- **Source:** pull request [#201](https://github.com/jersonmartinez/mcp-github-projects/pull/201); merge commit `6bc5c785497e`.
+- **Compare:** [`v1.11.0...v1.11.1`](https://github.com/jersonmartinez/mcp-github-projects/compare/v1.11.0...v1.11.1).
+- **Container image:** `ghcr.io/jersonmartinez/mcp-github-projects:1.11.1` (also `ghcr.io/jersonmartinez/mcp-github-projects:1.11` and `ghcr.io/jersonmartinez/mcp-github-projects:latest`).
+- **Upgrade:** `docker pull ghcr.io/jersonmartinez/mcp-github-projects:1.11.1`.
+
 ## [1.11.0] - 2026-12-02
 
 ### 🚀 Features
