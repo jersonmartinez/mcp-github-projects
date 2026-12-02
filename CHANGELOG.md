@@ -7,9 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.2] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- **Make branch policy repository-driven by default** by @jersonmartinez in [#204](https://github.com/jersonmartinez/mcp-github-projects/pull/204).
+
 ### Fixed
 
 - Remove the `chatbot/` default branch fence. An unset MCP prefix allowlist no longer restricts branch prefixes globally; discovered repository prefixes and complete workflow naming regexes are enforced consistently across branch creation, commits, pull requests, and preflight validation.
+
+### 📦 Release data
+
+- **Version:** `v1.11.2` (`patch` bump from `v1.11.1` — corrected behavior).
+- **Compatibility:** ✅ backwards-compatible fix or maintenance release.
+- **Source:** pull request [#204](https://github.com/jersonmartinez/mcp-github-projects/pull/204); merge commit `32299391c2a0`.
+- **Scope:** includes curated changes that were accumulated under `[Unreleased]` before automation.
+- **Compare:** [`v1.11.1...v1.11.2`](https://github.com/jersonmartinez/mcp-github-projects/compare/v1.11.1...v1.11.2).
+- **Container image:** `ghcr.io/jersonmartinez/mcp-github-projects:1.11.2` (also `ghcr.io/jersonmartinez/mcp-github-projects:1.11` and `ghcr.io/jersonmartinez/mcp-github-projects:latest`).
+- **Upgrade:** `docker pull ghcr.io/jersonmartinez/mcp-github-projects:1.11.2`.
 
 ## [1.11.1] - 2026-12-02
 
