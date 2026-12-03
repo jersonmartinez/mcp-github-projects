@@ -150,6 +150,23 @@ _KNOWN_BRANCH_TOKENS = frozenset(
 )
 
 
+# Words that mark text as being about branch names. English and Spanish are
+# covered because contributor guides are often written in either language.
+# Whole words only: "rama" must not match inside "programa".
+_BRANCH_WORDS_RE = re.compile(r"\b(?:branch(?:es)?|ramas?)\b", re.IGNORECASE)
+_NAMING_WORDS_RE = re.compile(
+    r"\b(?:prefix(?:es)?|naming|one of|prefijos?|nombres?|nomenclatura|convenci[oó]n)\b",
+    re.IGNORECASE,
+)
+_CONTEXT_WINDOW = 260
+
+
+def _is_branch_naming_context(raw: str, match: re.Match[str]) -> bool:
+    """True when the text around ``match`` talks about naming branches."""
+    context = raw[max(0, match.start() - _CONTEXT_WINDOW) : match.end() + _CONTEXT_WINDOW]
+    return bool(_BRANCH_WORDS_RE.search(context) and _NAMING_WORDS_RE.search(context))
+
+
 def _documented_prefixes(raw: str) -> set[str]:
     """Extract branch type prefixes from contributor/agent instructions.
 
@@ -158,26 +175,25 @@ def _documented_prefixes(raw: str) -> set[str]:
     ``fix``, ...). Bare tokens are accepted only when the surrounding text is
     explicitly about branch naming, avoiding unrelated commit-message examples.
     """
-    found = {
-        match.lower()
-        for match in re.findall(r"`([a-z][a-z0-9-]*/)`", raw, flags=re.IGNORECASE)
-        if "/" in match and match[:-1].lower() in _KNOWN_BRANCH_TOKENS
-    }
+    found: set[str] = set()
+    # A slashed token is also a folder name (`docs/`, `test/`, `build/`), so
+    # it counts as a branch prefix only inside branch-naming text, as bare
+    # tokens do.
+    for match in re.finditer(r"`([a-z][a-z0-9-]*/)`", raw, flags=re.IGNORECASE):
+        token = match.group(1).lower()
+        if token[:-1] in _KNOWN_BRANCH_TOKENS and _is_branch_naming_context(raw, match):
+            found.add(token)
     for match in re.finditer(r"`([A-Za-z][A-Za-z0-9-]{1,30})`", raw):
         token = match.group(1).lower()
         if not _BRANCH_TOKEN_RE.fullmatch(token) or token not in _KNOWN_BRANCH_TOKENS:
             continue
-        context = raw[max(0, match.start() - 260) : match.end() + 260].lower()
-        if "branch" in context and ("prefix" in context or "naming" in context or "one of" in context):
+        if _is_branch_naming_context(raw, match):
             found.add(f"{token}/")
     for match in re.finditer(
         r"`([A-Za-z][A-Za-z0-9-]*(?:\|[A-Za-z][A-Za-z0-9-]*)+)`",
         raw,
     ):
-        context = raw[max(0, match.start() - 260) : match.end() + 260].lower()
-        if "branch" not in context or not any(
-            marker in context for marker in ("prefix", "naming", "one of")
-        ):
+        if not _is_branch_naming_context(raw, match):
             continue
         for token in match.group(1).lower().split("|"):
             if _BRANCH_TOKEN_RE.fullmatch(token) and token in _KNOWN_BRANCH_TOKENS:
@@ -188,7 +204,8 @@ def _documented_prefixes(raw: str) -> set[str]:
 def _workflow_prefixes(raw: str) -> set[str]:
     """Extract branch prefixes enforced by common workflow validators."""
     found: set[str] = set()
-    for match in re.finditer(r"\^\(([^()]+)\)/", raw):
+    # Shell validators often escape the slash (`^(feat|fix)\/...`).
+    for match in re.finditer(r"\^\(([^()]+)\)\\?/", raw):
         for token in match.group(1).split("|"):
             token = token.strip().lower()
             if _BRANCH_TOKEN_RE.fullmatch(token):

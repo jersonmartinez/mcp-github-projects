@@ -902,3 +902,69 @@ def test_runtime_validation_error_redacts_credential_like_values() -> None:
     redacted = _redact_validation_error(f"invalid input {token}", {"GITHUB_TOKEN": token})
     assert token not in redacted
     assert "<redacted>" in redacted
+
+
+# ── Branch prefixes vs. folder names in contributor docs ───────────────────
+
+
+def test_documented_prefix_parser_ignores_folder_names_outside_branch_text() -> None:
+    """`docs/` or `test/` that name folders must not become branch prefixes."""
+    agents = (
+        "## Review rules\n\n"
+        "- `DOC`: documentation (`docs/` is published to the wiki).\n"
+        "- Unit tests live in `test/` and fixtures in `build/`.\n"
+    )
+    assert _documented_prefixes(agents) == set()
+
+
+def test_documented_prefix_parser_accepts_slashed_prefixes_in_branch_text() -> None:
+    agents = "Branch prefixes: `feat/`, `fix/`, `docs/`."
+    assert _documented_prefixes(agents) == {"feat/", "fix/", "docs/"}
+
+
+def test_documented_prefix_parser_understands_spanish_branch_naming() -> None:
+    agents = "Convención de nombres de rama: usa el prefijo `feat/`, `fix/` o `chore/`."
+    assert _documented_prefixes(agents) == {"feat/", "fix/", "chore/"}
+
+
+def test_documented_prefix_parser_requires_whole_word_branch_markers() -> None:
+    """"programa" contains "rama" but says nothing about branches."""
+    agents = "El programa usa `docs/` para la documentación y su nombre es fijo."
+    assert _documented_prefixes(agents) == set()
+
+
+@pytest.mark.anyio
+async def test_folder_mention_in_agents_does_not_narrow_workflow_prefixes() -> None:
+    """A folder named in AGENTS.md must not intersect the CI validator down to that folder."""
+    workflow = """
+    steps:
+      - run: |
+          PATTERN='^(feat|fix|docs|chore|ci)/([a-z0-9]+(-[a-z0-9]+)*)$'
+          if [[ \"$BRANCH\" =~ $PATTERN ]]; then exit 0; else exit 1; fi
+    """
+    agents = "Instructions for agents.\n\n- `DOC`: documentation (`docs/` is published to the wiki).\n"
+    routes = _routes()
+    routes[f"{REPO}/contents/AGENTS.md"] = agents
+    routes[f"{REPO}/contents/.github/workflows"] = [
+        {"path": ".github/workflows/check-branch-name.yml", "type": "file"}
+    ]
+    routes[f"{REPO}/contents/.github/workflows/check-branch-name.yml"] = workflow
+    gh = FakeGH(routes, missing={f"{REPO}/contents/.github/agent-policy.yaml", f"{REPO}/contents/CONTRIBUTING.md"})
+
+    with use_service_factory(gh_client=gh, graphql_client=FakeGraphQL()):
+        result = await validate_publish_plan(
+            ValidatePublishPlanInput(branch="fix/repo-config", paths=["docs/a.md"], message="fix: config")
+        )
+
+    assert result["data"]["can_publish"] is True, result["data"]["blockers"]
+    assert result["data"]["policy"]["repository_branch_prefixes"] == ["chore/", "ci/", "docs/", "feat/", "fix/"]
+
+
+def test_workflow_prefix_parser_accepts_escaped_slash() -> None:
+    from services.publish_policy import _workflow_prefixes
+
+    workflow = (
+        "PATTERN='^(feature|feat|fix|docs|chore|ci)\\/([a-z0-9]+(-[a-z0-9]+)*)$'\n"
+        'if [[ "$BRANCH" =~ $PATTERN ]]; then exit 0; fi\n'
+    )
+    assert _workflow_prefixes(workflow) == {"feature/", "feat/", "fix/", "docs/", "chore/", "ci/"}

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Inferred branch prefixes no longer treat folder names in agent guidance (for example `` `docs/` `` in a sentence about documentation) as branch types. Slashed tokens now need branch-naming context, like bare and pipe-separated tokens, so a folder mention cannot intersect a CI validator down to a single prefix and block every other branch.
+- Branch-naming context is matched on whole words in English and Spanish (`branch`/`rama`, `prefix`/`prefijo`, `naming`/`nomenclatura`/`convención`), so `programa` no longer counts as `rama`.
+- Workflow validators that escape the slash (`^(feat|fix)\/...`) are now parsed, so their prefixes take part in the policy instead of being ignored.
+
 ## [1.11.3] - 2026-12-02
 
 ### 🐛 Bug Fixes
