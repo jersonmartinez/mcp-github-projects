@@ -7,11 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.4] - 2026-12-03
+
+### 🐛 Bug Fixes
+
+- **Require branch context for slashed prefixes in agent guidance** by @Jerson-Martinez-JEM0925 in [#208](https://github.com/jersonmartinez/mcp-github-projects/pull/208).
+
 ### Fixed
 
 - Inferred branch prefixes no longer treat folder names in agent guidance (for example `` `docs/` `` in a sentence about documentation) as branch types. Slashed tokens now need branch-naming context, like bare and pipe-separated tokens, so a folder mention cannot intersect a CI validator down to a single prefix and block every other branch.
 - Branch-naming context is matched on whole words in English and Spanish (`branch`/`rama`, `prefix`/`prefijo`, `naming`/`nomenclatura`/`convención`), so `programa` no longer counts as `rama`.
 - Workflow validators that escape the slash (`^(feat|fix)\/...`) are now parsed, so their prefixes take part in the policy instead of being ignored.
+
+### 📦 Release data
+
+- **Version:** `v1.11.4` (`patch` bump from `v1.11.3` — corrected behavior).
+- **Compatibility:** ✅ backwards-compatible fix or maintenance release.
+- **Source:** pull request [#208](https://github.com/jersonmartinez/mcp-github-projects/pull/208); merge commit `a1e6608a5e46`.
+- **Scope:** includes curated changes that were accumulated under `[Unreleased]` before automation.
+- **Compare:** [`v1.11.3...v1.11.4`](https://github.com/jersonmartinez/mcp-github-projects/compare/v1.11.3...v1.11.4).
+- **Container image:** `ghcr.io/jersonmartinez/mcp-github-projects:1.11.4` (also `ghcr.io/jersonmartinez/mcp-github-projects:1.11` and `ghcr.io/jersonmartinez/mcp-github-projects:latest`).
+- **Upgrade:** `docker pull ghcr.io/jersonmartinez/mcp-github-projects:1.11.4`.
 
 ## [1.11.3] - 2026-12-02
 
