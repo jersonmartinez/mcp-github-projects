@@ -415,7 +415,11 @@ class TestStableToolSchemas:
         # publish-policy behavior.
         # Rebaselined for optional global branch fences and consistent,
         # repository-driven branch validation across write tools.
-        assert digest == "44505abd3b194addb37e035fa60ef0b3a21fbb47efa8e1844f8c824942d88807", (
+        # Rebaselined for secure LLM/DevOps controls: optional dry_run on the
+        # workflow-affecting write tools (rerun/cancel/dispatch/deployment/merge)
+        # and optional owner/repo/add_to_project on create_epic. All additive,
+        # optional, default-preserving.
+        assert digest == "6ef9f6545e702e8a4ae2af069cc248f987e132b33110585bc41732c22ac7605f", (
             f"Stable tool schema digest changed: {digest}. "
             "Update intentionally and document the protocol change."
         )

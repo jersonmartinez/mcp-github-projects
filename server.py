@@ -29,7 +29,7 @@ from starlette.routing import Route
 
 from core.arguments import accept_flat_or_wrapped
 from core.auth import resolve_token, validate_scopes
-from core.access import AccessLevel, ToolAccess, classify, is_exposed
+from core.access import AccessLevel, ToolAccess, classify, is_destructive, is_exposed
 from core.config import get_settings, load_settings_or_exit
 from core.capabilities import PROFILES, validate_capabilities
 from core.context import RequestContextFilter, with_request_context
@@ -413,7 +413,7 @@ def _build_tool(fn, tool_name: str) -> FunctionTool:
     annotations = ToolAnnotations(
         title=tool_name.replace("_", " ").title(),
         read_only_hint=access is ToolAccess.READ,
-        destructive_hint=access is ToolAccess.DELETE,
+        destructive_hint=is_destructive(tool_name),
         idempotent_hint=access is ToolAccess.READ,
         open_world_hint=True,
     )

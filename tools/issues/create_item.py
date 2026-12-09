@@ -20,7 +20,7 @@ import logging
 
 from pydantic import BaseModel, Field
 
-from core.access import resolve_repository
+from core.access import resolve_repository, should_add_to_project
 from core.error_handling import build_error_response, handle_tool_error
 from core.config import get_settings
 from core.exceptions import (
@@ -111,6 +111,44 @@ class CreateProjectItemInput(BaseModel):
         le=100_000,
         description="Project V2 board number; defaults to the configured board.",
     )
+    add_to_project: bool | None = Field(
+        default=None,
+        description=(
+            "Add the issue to the configured Project board. Default (null): only when the "
+            "target repository is the configured one; issues in other repositories are "
+            "created without touching the board. Set true/false to force either behaviour."
+        ),
+    )
+
+
+async def _create_without_project(*, repository, factory, title, body, labels, assignees,
+                                  milestone, board_fields) -> dict:
+    """Create the issue only; the Project board is never contacted."""
+    requested = sorted(k for k, v in board_fields.items() if v is not None)
+    if requested:
+        return build_error_response(
+            error_type="validation",
+            message=f"Board fields {requested} need a Project board, but add_to_project is off for {repository}.",
+            suggestion="Remove the board fields or pass add_to_project=true.",
+        )
+    try:
+        gh_client = factory.gh()
+        created = await factory.issue_service(gh_client, repository=repository).create(
+            title=title, body=body, labels=labels, assignees=assignees, milestone=milestone,
+        )
+    except Exception as exc:
+        logger.error("Failed to create issue: %s", exc)
+        return handle_tool_error(exc, context="Create issue failed")
+    return ToolSuccess(
+        data={
+            "issue_number": created.number,
+            "issue_url": created.url,
+            "repository": repository,
+            "added_to_project": False,
+            "message": f"Issue #{created.number} created in {repository} without a Project board.",
+            **({"warnings": list(created.warnings)} if created.warnings else {}),
+        },
+    ).model_dump()
 
 
 async def create_project_item(
@@ -129,6 +167,7 @@ async def create_project_item(
     owner: str | None = None,
     repo: str | None = None,
     project_number: int | None = None,
+    add_to_project: bool | None = None,
 ) -> dict:
     """Create a new issue and add it to the GitHub Project board.
 
@@ -184,6 +223,13 @@ async def create_project_item(
         return handle_tool_error(exc, context="Create project item failed")
 
     repository = resolve_repository(owner, repo)
+    if not should_add_to_project(add_to_project, repository):
+        return await _create_without_project(
+            repository=repository, factory=factory, title=title, body=body,
+            labels=labels, assignees=assignees, milestone=milestone,
+            board_fields={"status": status, "priority": priority, "area": area,
+                          "work_type": work_type, "estimate": estimate, "due_date": due_date},
+        )
     context = project_context(project_number)
     try:
         gh_client = factory.gh(context=context)

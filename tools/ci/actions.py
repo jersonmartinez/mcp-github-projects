@@ -103,10 +103,18 @@ class RerunWorkflowRunInput(_RepoTarget):
     failed_only: bool = Field(
         default=True, description="Re-run only failed jobs (default) instead of the whole run."
     )
+    dry_run: bool = Field(
+        default=False,
+        description="Validate and describe the action without calling GitHub's mutating endpoint.",
+    )
 
 
 class CancelWorkflowRunInput(_RepoTarget):
     run_id: int = Field(..., ge=1, description="Workflow run id to cancel.")
+    dry_run: bool = Field(
+        default=False,
+        description="Validate and describe the action without calling GitHub's mutating endpoint.",
+    )
 
 
 class ListWorkflowArtifactsInput(_RepoTarget):
@@ -160,6 +168,10 @@ class CreateDeploymentInput(_RepoTarget):
     transient_environment: bool = Field(default=False, description="Whether the environment is short-lived.")
     production_environment: Optional[bool] = Field(
         default=None, description="Optional explicit production marker; omitted means GitHub infers it from the environment."
+    )
+    dry_run: bool = Field(
+        default=False,
+        description="Validate and describe the action without calling GitHub's mutating endpoint.",
     )
 
     @field_validator("ref")
@@ -216,6 +228,10 @@ class DispatchWorkflowInput(_RepoTarget):
         default_factory=dict,
         description="workflow_dispatch inputs (string values, max 10 keys).",
     )
+    dry_run: bool = Field(
+        default=False,
+        description="Validate and describe the action without calling GitHub's mutating endpoint.",
+    )
 
     @field_validator("workflow")
     @classmethod
@@ -263,6 +279,10 @@ class MergePullRequestInput(_RepoTarget):
     )
     merge_method: Literal["merge", "squash", "rebase"] = Field(
         ..., description="GitHub merge method to use."
+    )
+    dry_run: bool = Field(
+        default=False,
+        description="Validate and describe the action without calling GitHub's mutating endpoint.",
     )
 
 
@@ -675,7 +695,12 @@ async def rerun_workflow_run(params: RerunWorkflowRunInput) -> dict:
     try:
         await get_service_factory().ensure_auth()
         suffix = "rerun-failed-jobs" if params.failed_only else "rerun"
-        await _post(f"{_repo_path(params)}/actions/runs/{params.run_id}/{suffix}")
+        path = f"{_repo_path(params)}/actions/runs/{params.run_id}/{suffix}"
+        if params.dry_run:
+            return ToolSuccess(
+                data={"dry_run": True, "executed": False, "action": "rerun_workflow_run", "run_id": params.run_id, "failed_only": params.failed_only}
+            ).model_dump()
+        await _post(path)
         return ToolSuccess(
             data={
                 "run_id": params.run_id,
@@ -693,7 +718,12 @@ async def rerun_workflow_run(params: RerunWorkflowRunInput) -> dict:
 async def cancel_workflow_run(params: CancelWorkflowRunInput) -> dict:
     """Cancel a workflow run that is queued or in progress."""
     try:
-        await _post(f"{_repo_path(params)}/actions/runs/{params.run_id}/cancel")
+        path = f"{_repo_path(params)}/actions/runs/{params.run_id}/cancel"
+        if params.dry_run:
+            return ToolSuccess(
+                data={"dry_run": True, "executed": False, "action": "cancel_workflow_run", "run_id": params.run_id}
+            ).model_dump()
+        await _post(path)
         return ToolSuccess(
             data={
                 "run_id": params.run_id,
@@ -958,7 +988,12 @@ async def create_deployment(params: CreateDeploymentInput) -> dict:
         }
         if params.production_environment is not None:
             body["production_environment"] = params.production_environment
-        deployment = await _post_json(f"{_repo_path(params)}/deployments", body)
+        path = f"{_repo_path(params)}/deployments"
+        if params.dry_run:
+            return ToolSuccess(
+                data={"dry_run": True, "executed": False, "action": "create_deployment", "ref": params.ref, "environment": params.environment, "task": params.task, "auto_merge": params.auto_merge}
+            ).model_dump()
+        deployment = await _post_json(path, body)
         if not deployment.get("id"):
             return build_error_response(
                 error_type="internal",
@@ -979,7 +1014,12 @@ async def dispatch_workflow(params: DispatchWorkflowInput) -> dict:
         body: dict[str, Any] = {"ref": params.ref}
         if params.inputs:
             body["inputs"] = params.inputs
-        await _post(f"{_repo_path(params)}/actions/workflows/{params.workflow}/dispatches", body)
+        path = f"{_repo_path(params)}/actions/workflows/{params.workflow}/dispatches"
+        if params.dry_run:
+            return ToolSuccess(
+                data={"dry_run": True, "executed": False, "action": "dispatch_workflow", "workflow": params.workflow, "ref": params.ref, "input_names": sorted(params.inputs)}
+            ).model_dump()
+        await _post(path, body)
         return ToolSuccess(
             data={
                 "workflow": params.workflow,
@@ -1051,6 +1091,18 @@ async def merge_pull_request(params: MergePullRequestInput) -> dict:
                 suggestion="Wait for every check to pass, then retry. Missing checks are not treated as success.",
             )
 
+        if params.dry_run:
+            return ToolSuccess(
+                data={
+                    "dry_run": True,
+                    "executed": False,
+                    "action": "merge_pull_request",
+                    "pull_number": params.pull_number,
+                    "merge_method": params.merge_method,
+                    "head_sha": params.expected_head_sha,
+                    "preconditions_met": True,
+                }
+            ).model_dump()
         result = await _put(
             f"{base}/pulls/{params.pull_number}/merge",
             {"sha": params.expected_head_sha, "merge_method": params.merge_method},

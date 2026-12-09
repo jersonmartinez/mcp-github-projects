@@ -16,7 +16,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # so apt pinning alone is not reproducible. Release archives plus checksums are.
 ARG TARGETARCH
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+# The base image can lag behind Debian security fixes, so the libc and OpenSSL
+# packages are upgraded in place to the latest security release.
 RUN apt-get update \
+    && apt-get install -y --no-install-recommends --only-upgrade \
+         libc-bin libc6 libssl3t64 openssl openssl-provider-legacy \
     && apt-get install -y --no-install-recommends curl ca-certificates libzstd1=1.5.7+dfsg-1+deb13u1 \
     && case "${TARGETARCH:-amd64}" in \
          amd64) gh_arch=amd64; gh_sha256=79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f426370407fe2f ;; \

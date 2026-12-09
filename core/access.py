@@ -140,6 +140,30 @@ def _derive_from_capabilities(tool_name: str) -> ToolAccess | None:
     return ToolAccess.READ
 
 
+# WRITE-tier tools whose effect is externally visible or cannot be undone with
+# a single follow-up call (merges, CI/CD triggers, deployments, releases, bulk
+# closes, direct commits). They stay in the WRITE tier (no behaviour change) but
+# are advertised with destructive_hint=true so MCP clients ask for confirmation.
+HIGH_IMPACT_TOOLS: frozenset[str] = frozenset(
+    {
+        "merge_pull_request",
+        "dispatch_workflow",
+        "cancel_workflow_run",
+        "rerun_workflow_run",
+        "create_deployment",
+        "create_release",
+        "bulk_close_issues",
+        "commit_files",
+        "commit_patch",
+    }
+)
+
+
+def is_destructive(tool_name: str) -> bool:
+    """Whether clients should treat the tool as destructive (DELETE or high-impact)."""
+    return tool_name in HIGH_IMPACT_TOOLS or classify(tool_name) is ToolAccess.DELETE
+
+
 def classify(tool_name: str) -> ToolAccess:
     """Return a tool's access tier from the single classification pipeline.
 
@@ -312,3 +336,19 @@ def resolve_repository_target(
             raise ValueError("repository cannot be combined with owner or repo")
         return resolve_repository(parts[0], parts[1])
     return resolve_repository(owner, repo)
+
+
+def should_add_to_project(add_to_project: bool | None, repository: str) -> bool:
+    """Decide whether a created issue joins the configured Project board.
+
+    ``None`` (the default) is safe: the board is used only when ``repository``
+    is the configured ``GH_PROJECT_ORG_NAME/GH_PROJECT_REPO_NAME`` target, so an
+    issue created in any other repository never lands on that board by accident.
+    An explicit ``True``/``False`` always wins.
+    """
+    if add_to_project is not None:
+        return add_to_project
+    from core.config import get_settings
+
+    settings = get_settings()
+    return repository.lower() == f"{settings.org_name}/{settings.repo_name}".lower()
