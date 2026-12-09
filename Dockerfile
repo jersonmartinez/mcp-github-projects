@@ -6,7 +6,8 @@ FROM python:3.12-slim@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805b
 
 LABEL org.opencontainers.image.title="GitHub Project MCP Server" \
       org.opencontainers.image.description="Generic MCP server for GitHub Projects V2 management" \
-      org.opencontainers.image.source="https://github.com/jersonmartinez/mcp-github-projects"
+      org.opencontainers.image.source="https://github.com/jersonmartinez/mcp-github-projects" \
+      io.modelcontextprotocol.server.name="io.github.jersonmartinez/mcp-github-projects"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1

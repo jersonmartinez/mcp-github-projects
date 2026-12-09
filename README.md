@@ -1,5 +1,7 @@
 # GitHub Projects V2 — MCP Server
 
+**English** · [Español](README.es.md) · [Website](https://jersonmartinez.github.io/mcp-github-projects/)
+
 [![CI](https://github.com/jersonmartinez/mcp-github-projects/actions/workflows/ci.yaml/badge.svg)](https://github.com/jersonmartinez/mcp-github-projects/actions/workflows/ci.yaml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/)
@@ -18,6 +20,22 @@ primitives, CI/DevOps integration, repository/project quality reports, and
 higher-level planning capabilities. Role profiles can deliberately narrow that
 catalog for developers, DevOps operators, project managers, commenters, or
 read-only users.
+
+---
+
+## Documentation map
+
+| I want to… | Read |
+|---|---|
+| Install and connect a client | [Quick Start](#quick-start), [docs/SETUP.md](docs/SETUP.md) |
+| Let an LLM or agent use the server well | [docs/LLM_GUIDE.md](docs/LLM_GUIDE.md) |
+| Browse every tool | [docs/TOOLS.md](docs/TOOLS.md), [docs/USAGE.md](docs/USAGE.md) |
+| Understand permissions | [docs/CAPABILITIES.md](docs/CAPABILITIES.md), [docs/MULTI_SCOPE_CONFIGURATION.md](docs/MULTI_SCOPE_CONFIGURATION.md) |
+| Write files and workflows safely | [docs/SECURE_PUBLISHING.md](docs/SECURE_PUBLISHING.md), [docs/DEVOPS_WORKFLOWS.md](docs/DEVOPS_WORKFLOWS.md) |
+| Deploy hardened | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) |
+| Pin and verify a release | [docs/RELEASE_VERIFICATION.md](docs/RELEASE_VERIFICATION.md), [docs/RELEASING.md](docs/RELEASING.md) |
+| Publish the site or registry entry | [docs/PAGES_AND_REGISTRY.md](docs/PAGES_AND_REGISTRY.md) |
+| Fix a problem | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) |
 
 ---
 
@@ -312,15 +330,13 @@ The five permanent-delete tools (`delete_project_item`, `delete_issue`,
 `full`, and each refuses unless called with `confirm:true`, pointing you at the
 reversible alternative (`close_issue`, `archive_project_item`, …).
 
-> `MCP_ACCESS_LEVEL` is **`MCP_`-prefixed** (not `GH_PROJECT_`), matching the
-> write-policy variable convention in the sibling `mcp-monday-projects` server.
+> `MCP_ACCESS_LEVEL` is **`MCP_`-prefixed** (not `GH_PROJECT_`).
 
 **`GH_PROJECT_SCOPE_LOCK=true`** confines every tool to the configured
 `GH_PROJECT_ORG_NAME` / `GH_PROJECT_REPO_NAME` / `GH_PROJECT_PROJECT_NUMBER`. A
 call that targets any other owner/repo/project is refused with a typed error
 naming the variable, *before* any mutation runs. Creating repositories or new
-projects is disabled while the lock is on. (Parity concept with
-`mcp-monday-projects`' `MONDAY_WORKSPACE_ID`.)
+projects is disabled while the lock is on.
 
 Call the `server_info` tool at any time to see the effective access level, scope
 lock, and target — no credentials are ever included in its output.

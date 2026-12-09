@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Servidor MCP para GitHub Projects</title>
+<meta name="description" content="Un servidor MCP de mínimo privilegio para que agentes de IA gestionen GitHub Projects V2, issues, pull requests y CI de forma segura.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Saltar al contenido</a>
+<header class="site"><div class="wrap"><nav class="top" aria-label="Principal">
+<a class="brand" href="./">mcp-github-projects</a>
+<a href="#install">Instalar</a>
+<a href="#configure">Configurar</a>
+<a href="#permissions">Permisos</a>
+<a href="#workflows">Flujos</a>
+<a href="#release">Releases</a>
+<a href="../index.html" hreflang="en" lang="en">English</a>
+<a href="https://github.com/jersonmartinez/mcp-github-projects">GitHub</a>
+</nav></div></header>
+<main id="main"><div class="wrap">
+<div class="hero">
+<h1>Deja que los agentes operen tus GitHub Projects, dentro de límites que tú controlas.</h1>
+<p>Un servidor MCP para GitHub Projects V2, issues, pull requests, Actions y releases. Se distribuye como imagen Docker, habla stdio o Streamable HTTP sin estado, y limita lo que un cliente puede hacer mediante nivel de acceso, perfil de rol y bloqueo de alcance.</p>
+<a class="btn primary" href="#install">Empezar</a>
+<a class="btn" href="https://github.com/jersonmartinez/mcp-github-projects/blob/main/docs/TOOLS.md">Referencia de herramientas</a>
+</div>
+
+<section aria-labelledby="why"><h2 id="why">Qué obtienes</h2>
+<div class="grid">
+<div class="card"><h3>Cobertura amplia</h3><p>Tableros, campos, issues, sub-issues, hitos, etiquetas, pull requests, ejecuciones de workflows, despliegues y releases.</p></div>
+<div class="card"><h3>Mínimo privilegio</h3><p>Cada herramienta se asocia a una capacidad documentada, así que los tokens pueden acotarse al máximo.</p></div>
+<div class="card"><h3>Escrituras seguras</h3><p>Planes dry-run, confirmaciones, rutas protegidas y concurrencia optimista para cambios en repositorios.</p></div>
+<div class="card"><h3>Docker primero</h3><p>Una imagen, sin herramientas en el host, releases multi-arquitectura con SBOM y procedencia.</p></div>
+</div></section>
+
+<section id="install" aria-labelledby="h-install"><h2 id="h-install">Instalar</h2>
+<p>Requiere Docker y un token de GitHub. Descarga un release fijo en lugar de <code>latest</code> para instalaciones reproducibles.</p>
+<pre><code>docker pull ghcr.io/jersonmartinez/mcp-github-projects:&lt;version&gt;
+cp .env.example .env   # luego edítalo
+docker run --rm --env-file .env ghcr.io/jersonmartinez/mcp-github-projects:&lt;version&gt; python3 scripts/verify_setup.py</code></pre>
+<p>Consulta las <a href="https://github.com/jersonmartinez/mcp-github-projects/releases">versiones publicadas</a> para ver la versión actual.</p>
+<h3>Entrada del cliente MCP</h3>
+<pre><code>{
+  "mcpServers": {
+    "github-projects": {
+      "command": "docker",
+      "args": ["run", "--rm", "-i", "--env-file", "/absolute/path/to/.env",
+               "ghcr.io/jersonmartinez/mcp-github-projects:&lt;version&gt;",
+               "python", "server.py"]
+    }
+  }
+}</code></pre>
+</section>
+
+<section id="configure" aria-labelledby="h-conf"><h2 id="h-conf">Configurar</h2>
+<pre><code>GITHUB_TOKEN=&lt;tu token, nunca lo subas al repositorio&gt;
+GH_PROJECT_ORG_NAME=my-org
+GH_PROJECT_REPO_NAME=my-repo
+GH_PROJECT_PROJECT_NUMBER=1
+MCP_ACCESS_LEVEL=read           # empieza en solo lectura
+GH_PROJECT_SCOPE_LOCK=true</code></pre>
+<p>Referencia completa: <a href="https://github.com/jersonmartinez/mcp-github-projects/blob/main/docs/PARAMETERS.md">PARAMETERS</a>, <a href="https://github.com/jersonmartinez/mcp-github-projects/blob/main/docs/SETUP.md">SETUP</a>, <a href="https://github.com/jersonmartinez/mcp-github-projects/blob/main/docs/MULTI_SCOPE_CONFIGURATION.md">multi-alcance</a>.</p>
+</section>
+
+<section id="permissions" aria-labelledby="h-perm"><h2 id="h-perm">Permisos y mínimo privilegio</h2>
+<figure><img src="../assets/permissions.svg" alt="Capas anidadas: token de GitHub, nivel de acceso, perfil de herramientas y bloqueo de alcance" width="760" height="360">
+<figcaption>Cada capa solo puede quitar capacidad, nunca añadirla.</figcaption></figure>
+<table><thead><tr><th>MCP_ACCESS_LEVEL</th><th>Expone</th></tr></thead><tbody>
+<tr><td><code>read</code></td><td>Solo herramientas de lectura</td></tr>
+<tr><td><code>write</code> (por defecto)</td><td>Lectura más crear, actualizar, cerrar, archivar, mover, fusionar y despachar</td></tr>
+<tr><td><code>full</code></td><td>Todo, incluidos borrados permanentes que requieren <code>confirm: true</code></td></tr>
+</tbody></table>
+<p>Recomendación: empieza con <code>read</code> y pasa a <code>write</code> con un perfil de rol y el bloqueo de alcance cuando confíes en la configuración. Matriz de capacidades: <a href="https://github.com/jersonmartinez/mcp-github-projects/blob/main/docs/CAPABILITIES.md">CAPABILITIES</a>.</p>
+</section>
+
+<section id="architecture" aria-labelledby="h-arch"><h2 id="h-arch">Arquitectura</h2>
+<figure><img src="../assets/architecture.svg" alt="Capas desde el cliente MCP, servidor, herramientas, servicios y clientes hasta las APIs de GitHub" width="760" height="520">
+<figcaption>Las dependencias apuntan hacia dentro. Configuración, control de acceso y endurecimiento atraviesan todas las capas.</figcaption></figure>
+</section>
+
+<section id="workflows" aria-labelledby="h-wf"><h2 id="h-wf">Flujos y automatización segura</h2>
+<figure><img src="../assets/plan-apply.svg" alt="Cinco pasos: inspeccionar, planificar, confirmar, aplicar, reconciliar" width="800" height="400">
+<figcaption>Planifica primero, confirma y aplica con concurrencia optimista.</figcaption></figure>
+<details><summary>Ejemplo: triage y planificación de sprint (solo lectura)</summary>
+<p>Pide al asistente que invoque <code>discover_ids</code>, <code>list_project_items</code>, <code>find_unassigned_issues</code> y <code>plan_next_sprint</code>. No se modifica nada.</p></details>
+<details><summary>Ejemplo: crear o modificar un workflow de CI</summary>
+<p>Los archivos de workflow son rutas protegidas. El flujo por defecto nunca escribe en la rama por defecto: crea una rama, valida el plan, previsualiza el parche, confirma con el head esperado y abre un pull request para revisión humana. Las escrituras en <code>.github/workflows/**</code> se rechazan salvo que el operador lo habilite y la llamada incluya confirmación. Consulta la <a href="https://github.com/jersonmartinez/mcp-github-projects/blob/main/docs/DEVOPS_WORKFLOWS.md">guía de workflows DevOps</a>.</p></details>
+</section>
+
+<section id="release" aria-labelledby="h-rel"><h2 id="h-rel">Versiones y releases</h2>
+<p>Versionado semántico. Cada release es una etiqueta Git <code>vX.Y.Z</code> con una imagen multi-arquitectura etiquetada <code>X.Y.Z</code>, <code>X.Y</code> y <code>latest</code>. Fija la versión exacta, o su digest, en producción. <a href="https://github.com/jersonmartinez/mcp-github-projects/blob/main/docs/RELEASE_VERIFICATION.md">Verificar un release</a> · <a href="https://github.com/jersonmartinez/mcp-github-projects/blob/main/docs/STABILITY.md">Contrato de estabilidad</a>.</p>
+</section>
+
+<section aria-labelledby="h-llm"><h2 id="h-llm">Para autores de LLM y agentes</h2>
+<p>Empieza por la <a href="https://github.com/jersonmartinez/mcp-github-projects/blob/main/docs/LLM_GUIDE.md">guía para consumidores LLM</a>: descubrimiento de herramientas con <code>search_tools</code>, el sobre de respuesta, tipos de error y reglas de escritura segura.</p>
+</section>
+</div></main>
+<footer><div class="wrap"><p>Licencia MIT. <a href="https://github.com/jersonmartinez/mcp-github-projects">Código en GitHub</a> · <a href="https://github.com/jersonmartinez/mcp-github-projects/blob/main/SECURITY.md">Política de seguridad</a></p></div></footer>
+</body></html>

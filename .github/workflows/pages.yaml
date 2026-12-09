@@ -1,0 +1,66 @@
+---
+# GitHub Pages: validate the static site and manifest on every relevant pull
+# request; deploy from main only when the owner has enabled Pages and set the
+# repository variable PAGES_ENABLED=true (see docs/PAGES_AND_REGISTRY.md).
+name: Pages
+run-name: 'Pages — ${{ github.ref_name }}'
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'server.json'
+      - 'scripts/check_site.py'
+      - '.github/workflows/pages.yaml'
+  pull_request:
+    paths:
+      - 'site/**'
+      - 'server.json'
+      - 'scripts/check_site.py'
+      - '.github/workflows/pages.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Validate and package site
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate site, diagrams and registry manifest
+        run: python3 scripts/check_site.py
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    # Skipped (not failed) until the owner enables Pages and sets the variable.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.PAGES_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
