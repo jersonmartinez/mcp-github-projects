@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-09
+
+### 🚀 Features
+
+- **Harden redaction, destructive hints, dry_run and board-free issue creation** by @Jerson-Martinez-JEM0925 in [#220](https://github.com/jersonmartinez/mcp-github-projects/pull/220).
+
+### 📦 Release data
+
+- **Version:** `v1.12.0` (`minor` bump from `v1.11.4` — new user-facing capability).
+- **Compatibility:** ✅ backwards-compatible feature release.
+- **Source:** pull request [#220](https://github.com/jersonmartinez/mcp-github-projects/pull/220); merge commit `19cc8fe58633`.
+- **Compare:** [`v1.11.4...v1.12.0`](https://github.com/jersonmartinez/mcp-github-projects/compare/v1.11.4...v1.12.0).
+- **Container image:** `ghcr.io/jersonmartinez/mcp-github-projects:1.12.0` (also `ghcr.io/jersonmartinez/mcp-github-projects:1.12` and `ghcr.io/jersonmartinez/mcp-github-projects:latest`).
+- **Upgrade:** `docker pull ghcr.io/jersonmartinez/mcp-github-projects:1.12.0`.
+
 ## [1.11.4] - 2026-12-03
 
 ### 🐛 Bug Fixes
