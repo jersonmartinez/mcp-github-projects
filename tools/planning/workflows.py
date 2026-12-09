@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from clients.gh_cli_client import CLIError
 from core.protocols import GHCLIRunner
+from core.access import resolve_repository, should_add_to_project
 from core.config import get_settings
 from core.error_handling import build_error_response, handle_tool_error
 from models.responses import ToolSuccess
@@ -90,6 +91,22 @@ class CreateEpicInput(BaseModel):
         gt=0,
         le=100_000,
         description="Project V2 board number; defaults to the configured board.",
+    )
+    owner: Optional[str] = Field(
+        default=None,
+        description="Repository owner. Defaults to GH_PROJECT_ORG_NAME (scope-lock checked).",
+    )
+    repo: Optional[str] = Field(
+        default=None,
+        description="Repository name. Defaults to GH_PROJECT_REPO_NAME (scope-lock checked).",
+    )
+    add_to_project: Optional[bool] = Field(
+        default=None,
+        description=(
+            "Add the epic and sub-issues to the configured Project board. Default (null): only "
+            "when the target repository is the configured one; other repositories never touch "
+            "the board. Set true/false to force either behaviour."
+        ),
     )
 
 
@@ -453,28 +470,34 @@ async def create_epic(params: CreateEpicInput) -> dict:
         ToolSuccess with created/linked issue numbers.
     """
     try:
-        settings = get_settings()
-        repo = f"{settings.org_name}/{settings.repo_name}"
+        repo = resolve_repository(params.owner, params.repo)
         context = project_context(params.project_number)
         gh = get_service_factory().gh(context=context)
 
-        graphql_client = await get_service_factory().graphql()
-        discovery_service = await get_service_factory().discovery_service(
-            graphql_client,
-            context=context,
-        )
-        project_service = await get_service_factory().project_service(
-            graphql_client,
-            gh,
-            context=context,
-        )
-
-        # Resolve the board metadata (project id, field ids, option ids) once.
-        try:
-            metadata = await discovery_service.get_cached_or_discover()
-        except Exception as exc:
-            logger.warning("Discovery failed in create_epic (fields will be skipped): %s", exc)
-            metadata = None
+        metadata = None
+        project_service = None
+        if should_add_to_project(params.add_to_project, repo):
+            graphql_client = await get_service_factory().graphql()
+            discovery_service = await get_service_factory().discovery_service(
+                graphql_client,
+                context=context,
+            )
+            project_service = await get_service_factory().project_service(
+                graphql_client,
+                gh,
+                context=context,
+            )
+            # Resolve the board metadata (project id, field ids, option ids) once.
+            try:
+                metadata = await discovery_service.get_cached_or_discover()
+            except Exception as exc:
+                logger.warning("Discovery failed in create_epic (fields will be skipped): %s", exc)
+        elif params.status is not None or params.priority is not None:
+            return build_error_response(
+                "validation",
+                f"status/priority need a Project board, but add_to_project is off for {repo}.",
+                "Remove status/priority or pass add_to_project=true.",
+            )
 
         # Choose the Status option: caller value, else the board's first option.
         status_to_set = params.status

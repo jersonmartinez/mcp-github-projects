@@ -35,7 +35,7 @@ _SECRET_PATTERNS = (
     re.compile(r"(password[=:]\s*)[^\s,;]+", re.IGNORECASE),
 )
 _TOKEN_PATTERNS = (
-    re.compile(r"\b(?:ghu_|ghr_|ghs_|github_pat_)[A-Za-z0-9_]+\b", re.IGNORECASE),
+    re.compile(r"\b(?:ghp_|gho_|ghu_|ghr_|ghs_|github_pat_)[A-Za-z0-9_]+\b", re.IGNORECASE),
 )
 _REDACTED = "[REDACTED]"
 
