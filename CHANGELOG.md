@@ -7,12 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.1] - 2026-12-09
+
+### 📚 Documentation
+
+- **Add bilingual docs, Pages site, registry manifest and release guidance** by @Jerson-Martinez-JEM0925 in [#221](https://github.com/jersonmartinez/mcp-github-projects/pull/221).
+
 ### Added
 
 - Static GitHub Pages site in English and Spanish (`site/`) with self-contained SVG architecture, permission and plan/apply diagrams, and a validation script (`scripts/check_site.py`).
 - `pages.yaml` workflow: validates the site and registry manifest on pull requests and deploys from `main` only when the owner sets `PAGES_ENABLED=true`.
 - `server.json` MCP Registry manifest and the `io.modelcontextprotocol.server.name` image label.
 - `README.es.md` and new guides: `docs/LLM_GUIDE.md`, `docs/DEVOPS_WORKFLOWS.md`, `docs/DEPLOYMENT.md`, `docs/RELEASE_VERIFICATION.md`, `docs/PAGES_AND_REGISTRY.md`.
+
+### 📦 Release data
+
+- **Version:** `v1.12.1` (`patch` bump from `v1.12.0` — documentation update).
+- **Compatibility:** ✅ backwards-compatible fix or maintenance release.
+- **Source:** pull request [#221](https://github.com/jersonmartinez/mcp-github-projects/pull/221); merge commit `8df2bf3705cc`.
+- **Scope:** includes curated changes that were accumulated under `[Unreleased]` before automation.
+- **Compare:** [`v1.12.0...v1.12.1`](https://github.com/jersonmartinez/mcp-github-projects/compare/v1.12.0...v1.12.1).
+- **Container image:** `ghcr.io/jersonmartinez/mcp-github-projects:1.12.1` (also `ghcr.io/jersonmartinez/mcp-github-projects:1.12` and `ghcr.io/jersonmartinez/mcp-github-projects:latest`).
+- **Upgrade:** `docker pull ghcr.io/jersonmartinez/mcp-github-projects:1.12.1`.
 
 ## [1.12.0] - 2026-12-09
 
