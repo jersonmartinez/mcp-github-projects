@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.2] - 2026-12-09
+
+### 📚 Documentation
+
+- **Redesign the GitHub Pages site** by @Jerson-Martinez-JEM0925 in [#222](https://github.com/jersonmartinez/mcp-github-projects/pull/222).
+
+### 📦 Release data
+
+- **Version:** `v1.12.2` (`patch` bump from `v1.12.1` — documentation update).
+- **Compatibility:** ✅ backwards-compatible fix or maintenance release.
+- **Source:** pull request [#222](https://github.com/jersonmartinez/mcp-github-projects/pull/222); merge commit `1184cc62f905`.
+- **Compare:** [`v1.12.1...v1.12.2`](https://github.com/jersonmartinez/mcp-github-projects/compare/v1.12.1...v1.12.2).
+- **Container image:** `ghcr.io/jersonmartinez/mcp-github-projects:1.12.2` (also `ghcr.io/jersonmartinez/mcp-github-projects:1.12` and `ghcr.io/jersonmartinez/mcp-github-projects:latest`).
+- **Upgrade:** `docker pull ghcr.io/jersonmartinez/mcp-github-projects:1.12.2`.
+
 ## [1.12.1] - 2026-12-09
 
 ### 📚 Documentation
