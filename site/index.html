@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GitHub Projects MCP Server</title>
+<meta name="description" content="A least-privilege MCP server that lets AI agents manage GitHub Projects V2, issues, pull requests and CI safely.">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site"><div class="wrap"><nav class="top" aria-label="Primary">
+<a class="brand" href="./">mcp-github-projects</a>
+<a href="#install">Install</a>
+<a href="#configure">Configure</a>
+<a href="#permissions">Permissions</a>
+<a href="#workflows">Workflows</a>
+<a href="#release">Releases</a>
+<a href="es/index.html" hreflang="es" lang="es">Español</a>
+<a href="https://github.com/jersonmartinez/mcp-github-projects">GitHub</a>
+</nav></div></header>
+<main id="main"><div class="wrap">
+<div class="hero">
+<h1>Let agents run your GitHub Projects, inside guardrails you control.</h1>
+<p>An MCP server for GitHub Projects V2, issues, pull requests, Actions and releases. It ships as a Docker image, speaks stdio or stateless Streamable HTTP, and narrows what a client can do by access level, role profile and scope lock.</p>
+<a class="btn primary" href="#install">Get started</a>
+<a class="btn" href="https://github.com/jersonmartinez/mcp-github-projects/blob/main/docs/TOOLS.md">Tool reference</a>
+</div>
+
+<section aria-labelledby="why"><h2 id="why">What you get</h2>
+<div class="grid">
+<div class="card"><h3>Broad coverage</h3><p>Boards, fields, issues, sub-issues, milestones, labels, pull requests, workflow runs, deployments and releases.</p></div>
+<div class="card"><h3>Least privilege</h3><p>Every tool maps to a documented capability, so tokens can be scoped tightly.</p></div>
+<div class="card"><h3>Safe writes</h3><p>Dry-run plans, confirmations, protected paths and optimistic concurrency for repository changes.</p></div>
+<div class="card"><h3>Docker first</h3><p>One image, no host toolchain, multi-arch releases with SBOM and provenance.</p></div>
+</div></section>
+
+<section id="install" aria-labelledby="h-install"><h2 id="h-install">Install</h2>
+<p>Requires Docker and a GitHub token. Pull a pinned release instead of <code>latest</code> for reproducible setups.</p>
+<pre><code>docker pull ghcr.io/jersonmartinez/mcp-github-projects:&lt;version&gt;
+cp .env.example .env   # then edit it
+docker run --rm --env-file .env ghcr.io/jersonmartinez/mcp-github-projects:&lt;version&gt; python3 scripts/verify_setup.py</code></pre>
+<p>Check the <a href="https://github.com/jersonmartinez/mcp-github-projects/releases">releases page</a> for the current version.</p>
+<h3>MCP client entry</h3>
+<pre><code>{
+  "mcpServers": {
+    "github-projects": {
+      "command": "docker",
+      "args": ["run", "--rm", "-i", "--env-file", "/absolute/path/to/.env",
+               "ghcr.io/jersonmartinez/mcp-github-projects:&lt;version&gt;",
+               "python", "server.py"]
+    }
+  }
+}</code></pre>
+</section>
+
+<section id="configure" aria-labelledby="h-conf"><h2 id="h-conf">Configure</h2>
+<pre><code>GITHUB_TOKEN=&lt;your token, never commit it&gt;
+GH_PROJECT_ORG_NAME=my-org
+GH_PROJECT_REPO_NAME=my-repo
+GH_PROJECT_PROJECT_NUMBER=1
+MCP_ACCESS_LEVEL=read           # start read-only
+GH_PROJECT_SCOPE_LOCK=true</code></pre>
+<p>Full reference: <a href="https://github.com/jersonmartinez/mcp-github-projects/blob/main/docs/PARAMETERS.md">PARAMETERS</a>, <a href="https://github.com/jersonmartinez/mcp-github-projects/blob/main/docs/SETUP.md">SETUP</a>, <a href="https://github.com/jersonmartinez/mcp-github-projects/blob/main/docs/MULTI_SCOPE_CONFIGURATION.md">multi-scope</a>.</p>
+</section>
+
+<section id="permissions" aria-labelledby="h-perm"><h2 id="h-perm">Permissions and least privilege</h2>
+<figure><img src="assets/permissions.svg" alt="Nested layers: GitHub token, access level, tool profile, scope lock" width="760" height="360">
+<figcaption>Each layer can only remove capability, never add it.</figcaption></figure>
+<table><thead><tr><th>MCP_ACCESS_LEVEL</th><th>Exposes</th></tr></thead><tbody>
+<tr><td><code>read</code></td><td>Read-only tools</td></tr>
+<tr><td><code>write</code> (default)</td><td>Read plus create, update, close, archive, move, merge and dispatch</td></tr>
+<tr><td><code>full</code></td><td>Everything, including permanent deletes that need <code>confirm: true</code></td></tr>
+</tbody></table>
+<p>Recommendation: begin with <code>read</code>, then move to <code>write</code> with a role profile and the scope lock once you trust the setup. Capability matrix: <a href="https://github.com/jersonmartinez/mcp-github-projects/blob/main/docs/CAPABILITIES.md">CAPABILITIES</a>.</p>
+</section>
+
+<section id="architecture" aria-labelledby="h-arch"><h2 id="h-arch">Architecture</h2>
+<figure><img src="assets/architecture.svg" alt="Layers from MCP client through server, tools, services and clients to the GitHub APIs" width="760" height="520">
+<figcaption>Dependencies point inward. Core settings, access control and hardening cut across every layer.</figcaption></figure>
+</section>
+
+<section id="workflows" aria-labelledby="h-wf"><h2 id="h-wf">Workflows and safe automation</h2>
+<figure><img src="assets/plan-apply.svg" alt="Five steps: inspect, plan, confirm, apply, reconcile" width="800" height="400">
+<figcaption>Plan first, confirm, then apply with optimistic concurrency.</figcaption></figure>
+<details><summary>Example: triage and plan a sprint (read-only)</summary>
+<p>Ask the assistant to call <code>discover_ids</code>, <code>list_project_items</code>, <code>find_unassigned_issues</code> and <code>plan_next_sprint</code>. Nothing is changed.</p></details>
+<details><summary>Example: create or change a CI workflow file</summary>
+<p>Workflow files are protected paths. The default flow never writes to the default branch: create a branch, validate the plan, preview the patch, commit with the expected head, and open a pull request for human review. Writes to <code>.github/workflows/**</code> stay refused unless the operator opts in and the call carries a confirmation. See the <a href="https://github.com/jersonmartinez/mcp-github-projects/blob/main/docs/DEVOPS_WORKFLOWS.md">DevOps workflow guide</a>.</p></details>
+</section>
+
+<section id="release" aria-labelledby="h-rel"><h2 id="h-rel">Versions and releases</h2>
+<p>Semantic Versioning. Every release is a Git tag <code>vX.Y.Z</code> with a matching multi-arch image tagged <code>X.Y.Z</code>, <code>X.Y</code> and <code>latest</code>. Pin the exact version, or its digest, in production. <a href="https://github.com/jersonmartinez/mcp-github-projects/blob/main/docs/RELEASE_VERIFICATION.md">Verify a release</a> · <a href="https://github.com/jersonmartinez/mcp-github-projects/blob/main/docs/STABILITY.md">Stability contract</a>.</p>
+</section>
+
+<section aria-labelledby="h-llm"><h2 id="h-llm">For LLM and agent authors</h2>
+<p>Start from the <a href="https://github.com/jersonmartinez/mcp-github-projects/blob/main/docs/LLM_GUIDE.md">LLM consumer guide</a>: tool discovery with <code>search_tools</code>, the response envelope, error types and safe-write rules.</p>
+</section>
+</div></main>
+<footer><div class="wrap"><p>MIT licensed. <a href="https://github.com/jersonmartinez/mcp-github-projects">Source on GitHub</a> · <a href="https://github.com/jersonmartinez/mcp-github-projects/blob/main/SECURITY.md">Security policy</a></p></div></footer>
+</body></html>

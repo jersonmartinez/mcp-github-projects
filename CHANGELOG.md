@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Static GitHub Pages site in English and Spanish (`site/`) with self-contained SVG architecture, permission and plan/apply diagrams, and a validation script (`scripts/check_site.py`).
+- `pages.yaml` workflow: validates the site and registry manifest on pull requests and deploys from `main` only when the owner sets `PAGES_ENABLED=true`.
+- `server.json` MCP Registry manifest and the `io.modelcontextprotocol.server.name` image label.
+- `README.es.md` and new guides: `docs/LLM_GUIDE.md`, `docs/DEVOPS_WORKFLOWS.md`, `docs/DEPLOYMENT.md`, `docs/RELEASE_VERIFICATION.md`, `docs/PAGES_AND_REGISTRY.md`.
+
 ## [1.12.0] - 2026-12-09
 
 ### 🚀 Features

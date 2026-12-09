@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 400" role="img" aria-labelledby="t d">
+  <title id="t">Plan, confirm and apply flow for safe writes</title>
+  <desc id="d">An agent first inspects the target, then validates a plan or runs a dry run, a human or policy confirms, the write is applied with optimistic concurrency, and the result is reconciled and audited.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#475569"/></marker>
+    <style>.b{fill:#fff;stroke:#334155;stroke-width:1.5}.h{font:600 14px system-ui,sans-serif;fill:#0f172a}.s{font:12px system-ui,sans-serif;fill:#334155}.l{stroke:#475569;stroke-width:1.5;fill:none}</style>
+  </defs>
+  <rect width="800" height="400" fill="#f8fafc"/>
+  <rect class="b" x="20" y="150" width="130" height="90" rx="10" fill="#e0f2fe"/>
+  <text class="h" x="35" y="178">1. Inspect</text><text class="s" x="35" y="200">get_runtime_config</text><text class="s" x="35" y="218">diagnose_setup</text>
+  <rect class="b" x="170" y="150" width="130" height="90" rx="10"/>
+  <text class="h" x="185" y="178">2. Plan</text><text class="s" x="185" y="200">validate_publish_plan</text><text class="s" x="185" y="218">dry_run: true</text>
+  <rect class="b" x="320" y="150" width="130" height="90" rx="10" fill="#fef9c3"/>
+  <text class="h" x="335" y="178">3. Confirm</text><text class="s" x="335" y="200">Human review or</text><text class="s" x="335" y="218">explicit confirm</text>
+  <rect class="b" x="470" y="150" width="140" height="90" rx="10"/>
+  <text class="h" x="485" y="178">4. Apply</text><text class="s" x="485" y="200">commit_patch with</text><text class="s" x="485" y="218">expectedHeadOid</text>
+  <rect class="b" x="630" y="150" width="150" height="90" rx="10" fill="#dcfce7"/>
+  <text class="h" x="645" y="178">5. Reconcile</text><text class="s" x="645" y="200">recover_publish_</text><text class="s" x="645" y="218">operation, audit</text>
+  <path class="l" d="M150 195H170" marker-end="url(#a)"/><path class="l" d="M300 195H320" marker-end="url(#a)"/>
+  <path class="l" d="M450 195H470" marker-end="url(#a)"/><path class="l" d="M610 195H630" marker-end="url(#a)"/>
+  <rect class="b" x="170" y="40" width="440" height="60" rx="10" fill="#fee2e2"/>
+  <text class="h" x="190" y="66">Refusal points</text>
+  <text class="s" x="190" y="86">Access level · scope lock · protected paths · branch policy · size caps</text>
+  <path class="l" stroke-dasharray="5 4" d="M235 100V150M385 100V150M540 100V150"/>
+  <text class="s" x="170" y="300">Workflow files (.github/workflows/**) are protected paths. They need</text>
+  <text class="s" x="170" y="320">GH_PROJECT_ALLOW_WORKFLOW_WRITE_WITH_CONFIRMATION=true and a confirmation.</text>
+  <text class="s" x="170" y="350">Nothing is written to the default branch. The change lands through a pull request.</text>
+</svg>

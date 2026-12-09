@@ -1,0 +1,58 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.jersonmartinez/mcp-github-projects",
+  "title": "GitHub Projects V2",
+  "description": "MCP server for GitHub Projects V2, issues, pull requests, Actions and releases with access levels, role profiles and a scope lock.",
+  "websiteUrl": "https://jersonmartinez.github.io/mcp-github-projects/",
+  "repository": {
+    "url": "https://github.com/jersonmartinez/mcp-github-projects",
+    "source": "github"
+  },
+  "version": "1.11.4",
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/jersonmartinez/mcp-github-projects:1.11.4",
+      "runtimeHint": "docker",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "GITHUB_TOKEN",
+          "description": "GitHub personal access token. Grant only the scopes the chosen access level needs.",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "GH_PROJECT_ORG_NAME",
+          "description": "Owner of the target: organization login or username.",
+          "isRequired": true
+        },
+        {
+          "name": "GH_PROJECT_REPO_NAME",
+          "description": "Target repository name within the owner.",
+          "isRequired": true
+        },
+        {
+          "name": "GH_PROJECT_PROJECT_NUMBER",
+          "description": "Default Projects V2 board number.",
+          "isRequired": true,
+          "format": "number"
+        },
+        {
+          "name": "MCP_ACCESS_LEVEL",
+          "description": "Which tools are registered: read, write or full.",
+          "default": "write",
+          "choices": ["read", "write", "full"]
+        },
+        {
+          "name": "GH_PROJECT_SCOPE_LOCK",
+          "description": "Confine every tool to the configured owner, repository and project.",
+          "default": "false",
+          "choices": ["true", "false"]
+        }
+      ]
+    }
+  ]
+}

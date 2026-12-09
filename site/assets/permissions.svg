@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 360" role="img" aria-labelledby="t d">
+  <title id="t">Permission layers</title>
+  <desc id="d">Four nested controls narrow what a tool call can do: the GitHub token, the access level, the tool profile and the scope lock.</desc>
+  <style>.h{font:600 14px system-ui,sans-serif;fill:#0f172a}.s{font:12px system-ui,sans-serif;fill:#334155}</style>
+  <rect width="760" height="360" fill="#f8fafc"/>
+  <rect x="20" y="20" width="720" height="320" rx="16" fill="#e0f2fe" stroke="#334155" stroke-width="1.5"/>
+  <text class="h" x="40" y="48">1. GitHub token</text><text class="s" x="190" y="48">Ceiling set by GitHub: scopes or fine-grained permissions</text>
+  <rect x="50" y="64" width="660" height="256" rx="14" fill="#dcfce7" stroke="#334155" stroke-width="1.5"/>
+  <text class="h" x="70" y="92">2. MCP_ACCESS_LEVEL</text><text class="s" x="250" y="92">read, write or full decides which tools exist at all</text>
+  <rect x="80" y="108" width="600" height="192" rx="12" fill="#fef9c3" stroke="#334155" stroke-width="1.5"/>
+  <text class="h" x="100" y="136">3. MCP_TOOL_PROFILE</text><text class="s" x="270" y="136">Role catalog: developer, devops, project_manager, read_only, commenter</text>
+  <rect x="110" y="152" width="540" height="130" rx="10" fill="#fff" stroke="#334155" stroke-width="1.5"/>
+  <text class="h" x="130" y="180">4. GH_PROJECT_SCOPE_LOCK</text>
+  <text class="s" x="130" y="204">Only the configured owner, repository and project can be targeted.</text>
+  <text class="s" x="130" y="228">Permanent deletes exist only at full and need confirm: true.</text>
+  <text class="s" x="130" y="252">Each layer can only remove capability, never add it.</text>
+</svg>

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 520" role="img" aria-labelledby="t d">
+  <title id="t">Layered architecture of the GitHub Projects MCP server</title>
+  <desc id="d">An MCP client talks over stdio or Streamable HTTP to server.py, which calls tools, services, clients and GraphQL documents, ending at the GitHub GraphQL and REST APIs. Core settings, access levels and hardening support every layer.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#475569"/></marker>
+    <style>
+      .box{fill:#fff;stroke:#334155;stroke-width:1.5}
+      .h{font:600 15px system-ui,sans-serif;fill:#0f172a}
+      .s{font:13px system-ui,sans-serif;fill:#334155}
+      .ln{stroke:#475569;stroke-width:1.5;fill:none}
+    </style>
+  </defs>
+  <rect width="760" height="520" fill="#f8fafc"/>
+  <rect class="box" x="40" y="24" width="440" height="52" rx="10" fill="#e0f2fe"/>
+  <text class="h" x="60" y="48">MCP client</text><text class="s" x="60" y="66">IDE, agent or chat host · stdio or Streamable HTTP</text>
+  <rect class="box" x="40" y="104" width="440" height="52" rx="10"/>
+  <text class="h" x="60" y="128">server.py</text><text class="s" x="60" y="146">FastMCP · registers tools allowed by access level and profile</text>
+  <rect class="box" x="40" y="184" width="440" height="52" rx="10"/>
+  <text class="h" x="60" y="208">tools/</text><text class="s" x="60" y="226">Thin, declarative tools · dry_run aware · typed envelopes</text>
+  <rect class="box" x="40" y="264" width="440" height="52" rx="10"/>
+  <text class="h" x="60" y="288">services/</text><text class="s" x="60" y="306">Project, issue, field and discovery logic · publish policy</text>
+  <rect class="box" x="40" y="344" width="440" height="52" rx="10"/>
+  <text class="h" x="60" y="368">clients/ and graphql/</text><text class="s" x="60" y="386">Pooled GraphQL, REST fast path, gh fallback, caches</text>
+  <rect class="box" x="40" y="424" width="440" height="52" rx="10" fill="#dcfce7"/>
+  <text class="h" x="60" y="448">GitHub APIs</text><text class="s" x="60" y="466">GraphQL v4 (Projects V2) · REST v3</text>
+  <path class="ln" d="M260 76V104" marker-end="url(#a)"/><path class="ln" d="M260 156V184" marker-end="url(#a)"/>
+  <path class="ln" d="M260 236V264" marker-end="url(#a)"/><path class="ln" d="M260 316V344" marker-end="url(#a)"/>
+  <path class="ln" d="M260 396V424" marker-end="url(#a)"/>
+  <rect class="box" x="520" y="104" width="200" height="372" rx="10" fill="#fef9c3"/>
+  <text class="h" x="540" y="132">core/ (cross-cutting)</text>
+  <text class="s" x="540" y="164">Validated settings</text><text class="s" x="540" y="188">Token resolution</text>
+  <text class="s" x="540" y="212">Access levels</text><text class="s" x="540" y="236">Capability profiles</text>
+  <text class="s" x="540" y="260">Scope lock</text><text class="s" x="540" y="284">HTTP auth and limits</text>
+  <text class="s" x="540" y="308">Redaction and audit</text><text class="s" x="540" y="332">Retry and breaker</text>
+  <path class="ln" stroke-dasharray="5 4" d="M480 130H520M480 210H520M480 290H520M480 370H520"/>
+</svg>
