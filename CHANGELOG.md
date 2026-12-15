@@ -7,9 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.4] - 2026-12-15
+
+### 🐛 Bug Fixes
+
+- **Return the numeric comment_id that edit_issue_comment takes** by @Jerson-Martinez-JEM0925 in [#227](https://github.com/jersonmartinez/mcp-github-projects/pull/227).
+
 ### 🐛 Bug Fixes
 
 - **Return the numeric `comment_id` from list_issue_comments and search_issue_comments**, so their output can be passed to edit_issue_comment.
+
+### 📦 Release data
+
+- **Version:** `v1.12.4` (`patch` bump from `v1.12.3` — corrected behavior).
+- **Compatibility:** ✅ backwards-compatible fix or maintenance release.
+- **Source:** pull request [#227](https://github.com/jersonmartinez/mcp-github-projects/pull/227); merge commit `ba8eb677bbea`.
+- **Scope:** includes curated changes that were accumulated under `[Unreleased]` before automation.
+- **Compare:** [`v1.12.3...v1.12.4`](https://github.com/jersonmartinez/mcp-github-projects/compare/v1.12.3...v1.12.4).
+- **Container image:** `ghcr.io/jersonmartinez/mcp-github-projects:1.12.4` (also `ghcr.io/jersonmartinez/mcp-github-projects:1.12` and `ghcr.io/jersonmartinez/mcp-github-projects:latest`).
+- **Upgrade:** `docker pull ghcr.io/jersonmartinez/mcp-github-projects:1.12.4`.
 
 ## [1.12.3] - 2026-12-14
 
